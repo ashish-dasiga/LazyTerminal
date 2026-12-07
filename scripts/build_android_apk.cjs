@@ -246,18 +246,20 @@ function getAllFiles(dir) {
     if (stat && stat.isDirectory()) {
       results = results.concat(getAllFiles(file));
     } else if (file.endsWith('.class')) {
-      results.push(`"${file}"`);
+      results.push(file);
     }
   });
   return results;
 }
-const classFiles = getAllFiles(classesDir).join(' ');
+const classFiles = getAllFiles(classesDir);
+const d8Args = ['--min-api', '21', '--lib', ANDROID_JAR, '--output', dexOutputDir, ...classFiles];
 
-execSync(`"${d8}" --min-api 21 --lib "${ANDROID_JAR}" --output "${dexOutputDir}" ${classFiles}`, {
-  env: javaEnv,
-  shell: true,
-  stdio: 'inherit'
-});
+// Inner classes are named like MainActivity$1.class, so never pass them through a POSIX shell.
+if (IS_WIN) {
+  execSync(`"${d8}" ${d8Args.map((a) => `"${a}"`).join(' ')}`, { env: javaEnv, shell: true, stdio: 'inherit' });
+} else {
+  execFileSync(d8, d8Args, { env: javaEnv, stdio: 'inherit' });
+}
 
 // 11. Add classes.dex and assets using Java jar tool with Unix forward slashes
 console.log('7. Packaging classes.dex and assets with Unix forward slashes...');
