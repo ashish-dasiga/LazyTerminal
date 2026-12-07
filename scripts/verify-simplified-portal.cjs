@@ -23,7 +23,7 @@ async function testSimplifiedPortal() {
   const baseUrl = `http://127.0.0.1:${port}`;
   console.log(`Test server running at ${baseUrl}`);
 
-  const browser = await chromium.launch({ headless: true });
+  const browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH || undefined });
   
   try {
     // 1. Desktop Viewport Test
@@ -46,31 +46,32 @@ async function testSimplifiedPortal() {
     console.log(`Total download links on page: ${allLinks.length}`);
     assert.strictEqual(allLinks.length, 2, 'There must be EXACTLY 2 download options on the page!');
 
-    // Check APK link href
+    // Links must point at the GitHub Release assets built by CI (nothing is committed to git)
     const apkHref = await downloadApk.getAttribute('href');
     console.log(`APK link href: ${apkHref}`);
-    assert.ok(apkHref.includes('LazyTerminal.apk'), 'APK link must point to LazyTerminal.apk');
+    assert.ok(/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/latest\/download\/LazyTerminal\.apk$/.test(apkHref), 'APK link must point to the latest GitHub Release asset');
 
-    // Check EXE link href
     const exeHref = await downloadExe.getAttribute('href');
     console.log(`EXE link href: ${exeHref}`);
-    assert.ok(exeHref.includes('LazyTerminal-Windows-Setup.exe'), 'EXE link must point to LazyTerminal-Windows-Setup.exe');
+    assert.ok(/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/latest\/download\/LazyTerminal-Windows-Setup\.exe$/.test(exeHref), 'EXE link must point to the latest GitHub Release asset');
 
-    // Verify downloaded APK file validity on disk
-    console.log('3. Validating APK package on disk...');
-    const apkPath = path.join(distPath, 'downloads', 'LazyTerminal.apk');
-    assert.ok(fs.existsSync(apkPath), 'LazyTerminal.apk must exist in dist/downloads');
-    const apkStats = fs.statSync(apkPath);
-    console.log(`APK Size: ${apkStats.size} bytes (${(apkStats.size / 1024).toFixed(1)} KB)`);
-    assert.ok(apkStats.size > 50000, 'APK must be a real compiled binary (> 50KB)');
+    console.log('3. Verifying install steps are shown...');
+    assert.ok(await page.locator('text=SmartScreen').isVisible(), 'Windows install steps must be visible');
+    assert.ok(await page.locator('text=install unknown apps').isVisible(), 'Android install steps must be visible');
 
-    // Verify downloaded EXE file validity on disk
-    console.log('4. Validating EXE package on disk...');
-    const exePath = path.join(distPath, 'downloads', 'LazyTerminal-Windows-Setup.exe');
-    assert.ok(fs.existsSync(exePath), 'LazyTerminal-Windows-Setup.exe must exist in dist/downloads');
-    const exeStats = fs.statSync(exePath);
-    console.log(`EXE Size: ${exeStats.size} bytes (${(exeStats.size / 1024).toFixed(1)} KB)`);
-    assert.ok(exeStats.size > 10000, 'EXE must be a real PE executable (> 10KB)');
+    console.log('4. Verifying the Android visitor sees the APK first...');
+    const phone = await browser.newPage({
+      viewport: { width: 390, height: 844 },
+      userAgent: 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36',
+    });
+    await phone.goto(baseUrl, { waitUntil: 'networkidle' });
+    const firstTitle = await phone.locator('a').first().innerText();
+    assert.ok(firstTitle.includes('Download APK'), 'Android visitors should see the APK first');
+    assert.ok(await phone.locator('[data-testid="download-apk"] >> text=For this device').isVisible(), 'APK should be marked for this device');
+    if (process.env.LAZY_TERMINAL_SCREENSHOT_DIR) {
+      await phone.screenshot({ path: path.join(process.env.LAZY_TERMINAL_SCREENSHOT_DIR, 'portal_android.png'), fullPage: true });
+    }
+    await phone.close();
 
     // Capture screenshots if directory configured
     const screenshotDir = process.env.LAZY_TERMINAL_SCREENSHOT_DIR;

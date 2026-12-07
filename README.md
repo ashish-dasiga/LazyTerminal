@@ -47,18 +47,18 @@
 ## Windows Application Installation & Deliverables
 
 ### End-User Installation (Windows PC)
-1. Download **`LazyTerminal-Windows-Setup.exe`** from the web portal or [`public/downloads/`](public/downloads/LazyTerminal-Windows-Setup.exe).
+1. Download **`LazyTerminal-Windows-Setup.exe`** from the download site (GitHub Pages) or the [latest GitHub Release](https://github.com/ashish-dasiga/LazyTerminal/releases/latest). The installer is not code-signed yet, so Windows SmartScreen may ask you to choose **More info &rarr; Run anyway**.
 2. Double-click the installer executable to start the NSIS Setup Wizard:
    - **Welcome Screen**: Application details and version notices.
    - **License Agreement**: View and accept the MIT open-source license.
    - **Installation Directory**: Choose install directory (defaults to `%LOCALAPPDATA%\Programs\Lazy Terminal`).
    - **Shortcuts**: Automatically creates Start Menu and optional Desktop shortcuts.
    - **Finish**: Check "Launch Lazy Terminal" to run immediately.
-3. The companion starts silently in the background and opens the main window with the dynamic 6-digit pairing code.
+3. The companion starts in the background and opens the PC host window with the 6-digit pairing code. The Windows app is the PC host only; the phone UI is not part of it.
 4. To uninstall, use **Windows Settings &rarr; Apps &rarr; Installed Apps &rarr; Lazy Terminal &rarr; Uninstall**.
 
 ### Mobile App Installation (Android Phone)
-1. Download **`LazyTerminal.apk`** from the web portal or [`public/downloads/`](public/downloads/LazyTerminal.apk).
+1. Download **`LazyTerminal.apk`** on your phone from the download site or the [latest GitHub Release](https://github.com/ashish-dasiga/LazyTerminal/releases/latest). Allow your browser to install unknown apps when Android asks.
 2. Open the `.apk` on your Android device (Android 7.0 / API 21 through Android 15 supported).
 3. Ensure phone and PC are connected to the same Wi-Fi network.
 4. Enter your PC's IP address (displayed on the Windows companion screen) and the 6-digit pairing key.
@@ -85,15 +85,27 @@ npm install
 npm run dev
 ```
 
-### 3. Packaging Standalone Windows Installer
-```powershell
-# Compiles React frontend, bundles host engine, and generates NSIS installer
-npm run build:exe
+### 3. Packaging the installers
+Installers are **not committed to git**. GitHub Actions builds them ([`.github/workflows/release.yml`](.github/workflows/release.yml)) and attaches them to a GitHub Release; the download site links to `releases/latest/download/<file>`.
+
+To publish a release, push a version tag (or use **Actions &rarr; Build installers and publish release &rarr; Run workflow**):
+```bash
+git tag v1.0.1 && git push origin v1.0.1
 ```
-Deliverables produced:
-- **Installer Executable**: `dist-installer/LazyTerminal-Windows-Setup.exe`
-- **Standalone Unpacked App**: `dist-installer/win-unpacked/Lazy Terminal.exe`
-- **Public Download Mirror**: `public/downloads/LazyTerminal-Windows-Setup.exe`
+The workflow builds `LazyTerminal-Windows-Setup.exe` on a Windows runner (and test-installs and uninstalls it silently), builds `LazyTerminal.apk` on Linux, and publishes both.
+
+**Android signing key (recommended once):** Android only installs an update over an older version when both are signed with the same key. Create one key and store it as repository secrets, or every release is signed with a throwaway key and users must uninstall first:
+```bash
+keytool -genkeypair -v -keystore release.jks -alias lazyterminal -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 release.jks   # paste into secret ANDROID_KEYSTORE_BASE64
+```
+Also set `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`lazyterminal`), and `ANDROID_KEY_PASSWORD`. Keep `release.jks` somewhere safe and out of git.
+
+Local builds:
+```powershell
+npm run build:exe   # Windows only: dist-installer/LazyTerminal-Windows-Setup.exe
+npm run build && npm run build:apk   # needs JDK 17 + Android SDK (build-tools 34): dist-apk/LazyTerminal.apk
+```
 
 ---
 
