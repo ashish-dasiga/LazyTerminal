@@ -41,15 +41,22 @@ export class HostUnreachableError extends ApiError {
 }
 
 // ---------------------------------------------------------------------------
-// Session token management (in-memory only — never persisted to disk)
+// Session token management
 // ---------------------------------------------------------------------------
+// The token is kept in localStorage so a phone that reloads the page, or an Android
+// WebView that is recycled in the background, stays paired. The host still controls
+// validity: an expired/revoked token returns 401 and the app returns to the pairing screen.
 
 const SESSION_STORAGE_KEY = 'lazy_terminal_session_token';
 
 function readStoredSessionToken(): string | null {
   try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      return window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (typeof window !== 'undefined') {
+      return (
+        window.localStorage?.getItem(SESSION_STORAGE_KEY) ||
+        window.sessionStorage?.getItem(SESSION_STORAGE_KEY) ||
+        null
+      );
     }
   } catch {
     // Ignore storage access errors in restricted WebViews
@@ -62,11 +69,11 @@ let sessionToken: string | null = readStoredSessionToken();
 export function setSessionToken(token: string | null): void {
   sessionToken = token;
   try {
-    if (typeof window !== 'undefined' && window.sessionStorage) {
-      if (token) {
-        window.sessionStorage.setItem(SESSION_STORAGE_KEY, token);
-      } else {
-        window.sessionStorage.removeItem(SESSION_STORAGE_KEY);
+    if (typeof window !== 'undefined') {
+      for (const store of [window.localStorage, window.sessionStorage]) {
+        if (!store) continue;
+        if (token) store.setItem(SESSION_STORAGE_KEY, token);
+        else store.removeItem(SESSION_STORAGE_KEY);
       }
     }
   } catch {

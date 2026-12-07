@@ -106,7 +106,7 @@ def local_api_json(port: int, path: str, method: str = "GET", payload: dict = No
 class HostBackendProcessManager:
     """Starts and manages the real Node/TypeScript Windows Host Companion."""
 
-    def __init__(self, preferred_port: int = 3000):
+    def __init__(self, preferred_port: int = 9871):
         self.preferred_port = preferred_port
         self.port = preferred_port
         self.proc = None
@@ -124,7 +124,7 @@ class HostBackendProcessManager:
         except Exception:
             pass
 
-        candidate_ports = [self.preferred_port, 9871, 3000, 3001, 8080]
+        candidate_ports = [self.preferred_port, 9871, 9872, 9873]
         chosen_port = None
         for p in dict.fromkeys(candidate_ports):
             if is_port_free(p):
@@ -711,7 +711,7 @@ class LazyTerminalCompanionApp:
 def main():
     parser = argparse.ArgumentParser(description="Lazy Terminal Windows PC Companion")
     parser.add_argument("--headless", action="store_true", help="Run without Tkinter desktop window")
-    parser.add_argument("--port", type=int, default=int(os.environ.get("LAZY_TERMINAL_HOST_PORT", "3000")), help="Host port")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("LAZY_TERMINAL_HOST_PORT", "9871")), help="Host port")
     args = parser.parse_args()
 
     backend = HostBackendProcessManager(preferred_port=args.port)

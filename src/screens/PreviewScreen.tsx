@@ -19,7 +19,7 @@ import { DevServer, ProjectFile } from '../types/relay';
 import { getBackendAdapter } from '../services';
 import { DesktopAppStreamInfo } from '../services/contracts';
 
-type PreviewCategory = 'web' | 'python' | 'desktop' | 'unsupported';
+type PreviewCategory = 'web' | 'python' | 'desktop';
 
 function collectPythonFiles(files: ProjectFile[]): string[] {
   const results: string[] = [];
@@ -68,8 +68,6 @@ export function PreviewScreen() {
   // Real Desktop Stream capability check state
   const [desktopStreamInfo, setDesktopStreamInfo] = useState<DesktopAppStreamInfo | null>(null);
 
-  // Unsupported preview file check
-  const [unsupportedFileName, setUnsupportedFileName] = useState('assets/firmware.bin');
 
   useEffect(() => {
     if (workspacePythonFiles.length > 0 && !pythonScriptPath) {
@@ -230,18 +228,6 @@ export function PreviewScreen() {
           >
             <Monitor className="w-3.5 h-3.5 shrink-0" />
             <span>Desktop</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setActiveCategory('unsupported')}
-            className={`flex-1 py-1.5 px-2 rounded-md transition-colors cursor-pointer flex items-center justify-center gap-1.5 text-xs ${
-              activeCategory === 'unsupported'
-                ? 'bg-[#242833] text-white font-medium shadow-xs'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            <Ban className="w-3.5 h-3.5 shrink-0" />
-            <span>Unsupported</span>
           </button>
         </div>
       </div>
@@ -573,41 +559,6 @@ export function PreviewScreen() {
         </div>
       )}
 
-      {/* CATEGORY 4: UNSUPPORTED PREVIEW TYPES */}
-      {activeCategory === 'unsupported' && (
-        <div className="w-full space-y-3">
-          <div className="p-3 bg-[#16181e] border border-[#252831] rounded-lg space-y-2">
-            <div className="flex flex-col gap-1.5">
-              <span className="text-xs text-zinc-400">Check binary/asset preview support:</span>
-              <select
-                value={unsupportedFileName}
-                onChange={(e) => setUnsupportedFileName(e.target.value)}
-                className="bg-[#111318] border border-[#2b303b] text-xs font-mono text-zinc-200 px-2 py-1.5 rounded outline-none w-full min-w-0 max-w-full truncate"
-              >
-                <option value="assets/firmware.bin">assets/firmware.bin (Raw Binary Executable)</option>
-                <option value="models/weights.onnx">models/weights.onnx (Compiled Neural Net)</option>
-                <option value="dump.vhd">dump.vhd (Virtual Hard Disk Image)</option>
-                <option value="database.db-wal">database.db-wal (SQLite Write-Ahead Lock)</option>
-              </select>
-            </div>
-          </div>
-
-          <div className="border border-rose-900/40 rounded-lg bg-[#181517] p-5 text-center space-y-3">
-            <div className="w-10 h-10 mx-auto rounded-md bg-rose-950/40 border border-rose-800/40 flex items-center justify-center text-rose-400">
-              <Ban className="w-5 h-5" />
-            </div>
-
-            <div className="space-y-1 max-w-md mx-auto">
-              <h3 className="text-sm font-semibold text-white">
-                Preview Not Available for This File Type
-              </h3>
-              <p className="text-xs text-zinc-400 leading-relaxed font-mono">
-                <span className="text-rose-300 font-medium">{unsupportedFileName}</span> is a compiled or binary asset that cannot be rendered as a Web preview or Python stdout console.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
 
       {/* LAN URL Modal */}
       {showQrModal && selectedServer && (

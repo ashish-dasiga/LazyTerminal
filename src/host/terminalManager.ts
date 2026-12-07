@@ -197,22 +197,33 @@ export class TerminalSessionManager {
   private readonly defaultPwshTitle: string;
   private readonly resolvedCmdBinary: string;
   private readonly resolvedBashBinary: string | null;
+  private readonly posixDefaultShell: boolean;
 
   constructor(config: HostConfig, logger: HostLogger) {
     this.config = config;
     this.logger = logger;
 
+    const isWindows = process.platform === 'win32';
     this.resolvedPwshBinary =
-      findExecutableOnPath(['pwsh.exe', 'powershell.exe']) || 'powershell.exe';
+      findExecutableOnPath(isWindows ? ['pwsh.exe', 'powershell.exe'] : ['pwsh']) ||
+      (isWindows ? 'powershell.exe' : '');
     const isPwsh7 = path
       .basename(this.resolvedPwshBinary)
       .toLowerCase()
       .startsWith('pwsh');
-    this.defaultPwshTitle = isPwsh7 ? 'PowerShell 7' : 'Windows PowerShell';
+    this.resolvedBashBinary = findExecutableOnPath(isWindows ? ['bash.exe'] : ['bash', 'sh']);
+    // On a non-Windows dev host without pwsh, the default shell session runs bash so the
+    // terminal still works; on Windows it is always PowerShell.
+    this.posixDefaultShell = !isWindows && !this.resolvedPwshBinary;
+    this.defaultPwshTitle = this.posixDefaultShell
+      ? `Shell (${path.basename(this.resolvedBashBinary || 'sh')})`
+      : isPwsh7
+      ? 'PowerShell 7'
+      : 'Windows PowerShell';
 
-    this.resolvedCmdBinary =
-      findExecutableOnPath(['cmd.exe']) || process.env.ComSpec || 'cmd.exe';
-    this.resolvedBashBinary = findExecutableOnPath(['bash.exe']);
+    this.resolvedCmdBinary = isWindows
+      ? findExecutableOnPath(['cmd.exe']) || process.env.ComSpec || 'cmd.exe'
+      : '';
 
     this.seedDefaultSessions();
   }
@@ -225,10 +236,12 @@ export class TerminalSessionManager {
       type: TerminalSession['type'];
     }> = [
       { id: 'sess-pwsh', title: this.defaultPwshTitle, type: 'powershell' },
-      { id: 'sess-cmd', title: 'Command Prompt (CMD)', type: 'cmd' },
     ];
+    if (this.resolvedCmdBinary) {
+      defaults.push({ id: 'sess-cmd', title: 'Command Prompt (CMD)', type: 'cmd' });
+    }
 
-    if (this.resolvedBashBinary) {
+    if (this.resolvedBashBinary && process.platform === 'win32') {
       defaults.push({ id: 'sess-bash', title: 'Bash (WSL / Git Bash)', type: 'bash' });
     }
 
@@ -404,6 +417,13 @@ export class TerminalSessionManager {
     return state;
   }
 
+  /** Which wire protocol a shell session speaks: PowerShell, cmd.exe or POSIX sh. */
+  private shellKind(type: TerminalSession['type']): 'pwsh' | 'cmd' | 'bash' {
+    if (type === 'cmd') return 'cmd';
+    if (type === 'bash') return 'bash';
+    return this.posixDefaultShell ? 'bash' : 'pwsh';
+  }
+
   private async ensureShellProcess(
     state: ManagedSessionState,
   ): Promise<ChildProcessWithoutNullStreams> {
@@ -414,7 +434,7 @@ export class TerminalSessionManager {
       return state.proc;
     }
 
-    const shellType = state.session.type;
+    const shellType = this.shellKind(state.session.type);
     let binary = this.resolvedPwshBinary;
     let args: string[] = [
       '-NoLogo',
@@ -428,17 +448,20 @@ export class TerminalSessionManager {
     let needsPwshUtf8Init = true;
 
     if (shellType === 'cmd') {
+      if (!this.resolvedCmdBinary) {
+        throw new Error('Command Prompt (cmd.exe) is only available on a Windows host.');
+      }
       binary = this.resolvedCmdBinary;
       args = ['/Q', '/K', 'chcp 65001 >nul & prompt $P$G'];
       needsPwshUtf8Init = false;
     } else if (shellType === 'bash') {
       if (!this.resolvedBashBinary) {
         throw new Error(
-          'Bash executable is not installed or not found on Windows PATH.',
+          'Bash executable is not installed or not found on the host PATH.',
         );
       }
       binary = this.resolvedBashBinary;
-      args = ['--norc', '--noprofile'];
+      args = path.basename(binary).toLowerCase().startsWith('bash') ? ['--norc', '--noprofile'] : [];
       needsPwshUtf8Init = false;
     }
 
@@ -516,6 +539,40 @@ export class TerminalSessionManager {
         return;
       }
       this.handleProcessOutput(state, chunk, 'error');
+    });
+
+    child.on('error', (err: NodeJS.ErrnoException) => {
+      const reason =
+        err.code === 'ENOENT'
+          ? `Shell "${binary}" was not found on this PC. Install PowerShell or check PATH.`
+          : `Shell "${binary}" failed: ${err.message}`;
+      this.logger.error('Terminal shell process error', { sessionId: state.session.id, reason });
+      if (readyFallbackTimer) clearTimeout(readyFallbackTimer);
+      if (state.isInitializing) {
+        state.isInitializing = false;
+        resolveReady?.();
+      }
+      state.proc = null;
+      state.readyPromise = null;
+      state.session.activePid = undefined;
+      state.session.isRunning = false;
+      const pending = state.pending;
+      if (pending) {
+        state.pending = null;
+        clearTimeout(pending.timeoutHandle);
+        this.appendOutputLine(state, pending, 'error', reason);
+        pending.resolve({
+          commandId: pending.commandId,
+          lines: pending.lines,
+          exitCode: 127,
+          workingDir: state.session.workingDir,
+        });
+      } else {
+        this.pushToSessionBuffer(state, 'error', reason);
+      }
+    });
+    child.stdin.on('error', () => {
+      // Writing to a shell that failed to start raises EPIPE; the 'error'/'exit' handlers report it.
     });
 
     child.on('exit', (code) => {
@@ -705,9 +762,10 @@ export class TerminalSessionManager {
       } else {
         const revertDir = state.session.workingDir;
         if (state.proc && !state.proc.killed) {
-          if (state.session.type === 'cmd') {
+          const kind = this.shellKind(state.session.type);
+          if (kind === 'cmd') {
             state.proc.stdin.write(`cd /d "${revertDir}"\r\n`);
-          } else if (state.session.type === 'bash') {
+          } else if (kind === 'bash') {
             state.proc.stdin.write(`cd "${revertDir.replace(/\\/g, '/')}"\n`);
           } else {
             state.proc.stdin.write(
@@ -823,6 +881,26 @@ export class TerminalSessionManager {
           installCommand: missingCli.installCommand,
         },
       };
+    }
+
+    // 3b. A bare `claude` / `gemini` / `codex` / `agy` typed into a shell session would start the
+    // CLI's interactive TUI, which cannot run without a real console and would hang until the
+    // timeout. Point the user at the dedicated AI session instead.
+    if (!isAiProviderSessionType(state.session.type)) {
+      const tokens = req.command.trim().split(/\s+/);
+      const first = tokens[0]?.toLowerCase().replace(/\.(exe|cmd)$/, '');
+      if (tokens.length === 1 && first && KNOWN_AI_CLIS[first]) {
+        const meta = KNOWN_AI_CLIS[first];
+        const msg = `${meta.toolName} is interactive and can't run inside this shell. Open a "${meta.toolName}" session from the session menu and type your prompt there, or run it with a prompt, e.g. ${meta.cliName} -p "explain this repo".`;
+        this.pushToSessionBuffer(state, 'input', req.command.trim());
+        this.pushToSessionBuffer(state, 'system', msg);
+        return {
+          commandId,
+          exitCode: 0,
+          workingDir: state.session.workingDir,
+          lines: [{ type: 'system', content: msg }],
+        };
+      }
     }
 
     // 4. Reject concurrent execution on the same session while busy
@@ -973,7 +1051,8 @@ export class TerminalSessionManager {
         /^[A-Za-z_][A-Za-z0-9_]*$/.test(k),
       );
 
-      if (state.session.type === 'cmd') {
+      const kind = this.shellKind(state.session.type);
+      if (kind === 'cmd') {
         const envCommands = envEntries
           .map(([k, v]) => `set "${k}=${String(v).replace(/"/g, '')}"`)
           .join('\r\n');
@@ -984,7 +1063,7 @@ export class TerminalSessionManager {
             `echo __LT_DONE_${commandId}__:%ERRORLEVEL%:%CD%`,
           ].join('\r\n') + '\r\n';
         child.stdin.write(payload);
-      } else if (state.session.type === 'bash') {
+      } else if (kind === 'bash') {
         const envCommands = envEntries
           .map(([k, v]) => `export ${k}='${String(v).replace(/'/g, "'\\''")}'`)
           .join('\n');

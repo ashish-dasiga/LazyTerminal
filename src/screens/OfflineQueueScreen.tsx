@@ -11,7 +11,6 @@ import {
   WifiOff, 
   Layers, 
   Loader2, 
-  Cloud, 
   Sparkles, 
   Send 
 } from 'lucide-react';
@@ -31,12 +30,9 @@ export function OfflineQueueScreen({ onSwitchToTerminal: _onSwitchToTerminal }: 
     executeCommand,
   } = useRelay();
 
-  const [activeTab, setActiveTab] = useState<'queue' | 'draft' | 'cloud' | 'sqlite_inspector'>('queue');
+  const [activeTab, setActiveTab] = useState<'queue' | 'draft'>('queue');
   const [draftCommand, setDraftCommand] = useState('');
   const [draftPrompt, setDraftPrompt] = useState('');
-  const [cloudModeEnabled, setCloudModeEnabled] = useState(false);
-  const [cloudEndpoint, setCloudEndpoint] = useState('https://cloud-relay.enterprise.internal/v1');
-  const [cloudAuthStatus, setCloudAuthStatus] = useState<'not_configured' | 'verifying' | 'connected'>('not_configured');
 
   const pendingIntents = intentQueue.filter((i) => i.status === 'queued' || i.status === 'diverged');
   const reconciledIntents = intentQueue.filter((i) => i.status === 'reconciled' || i.status === 'skipped');
@@ -47,13 +43,6 @@ export function OfflineQueueScreen({ onSwitchToTerminal: _onSwitchToTerminal }: 
     setDraftCommand('');
     setDraftPrompt('');
     setActiveTab('queue');
-  };
-
-  const handleTestCloudConnection = () => {
-    setCloudAuthStatus('verifying');
-    setTimeout(() => {
-      setCloudAuthStatus('connected');
-    }, 900);
   };
 
   return (
@@ -93,27 +82,6 @@ export function OfflineQueueScreen({ onSwitchToTerminal: _onSwitchToTerminal }: 
             }`}
           >
             Drafts
-          </button>
-          <button
-            onClick={() => setActiveTab('cloud')}
-            className={`px-3 py-1.5 rounded transition-colors cursor-pointer flex items-center gap-1 shrink-0 ${
-              activeTab === 'cloud'
-                ? 'bg-[#242833] text-white'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            <Cloud className="w-3.5 h-3.5" />
-            <span>Cloud</span>
-          </button>
-          <button
-            onClick={() => setActiveTab('sqlite_inspector')}
-            className={`px-3 py-1.5 rounded transition-colors cursor-pointer shrink-0 ${
-              activeTab === 'sqlite_inspector'
-                ? 'bg-[#242833] text-white'
-                : 'text-zinc-400 hover:text-white'
-            }`}
-          >
-            SQLite WAL
           </button>
         </div>
       </div>
@@ -361,106 +329,6 @@ export function OfflineQueueScreen({ onSwitchToTerminal: _onSwitchToTerminal }: 
         </div>
       )}
 
-      {/* TAB 3: CLOUD */}
-      {activeTab === 'cloud' && (
-        <div className="w-full space-y-3 animate-in fade-in duration-100">
-          <div className="p-4 bg-[#16181e] border border-[#252831] rounded-lg space-y-3">
-            <div className="flex items-center justify-between">
-              <div>
-                <div className="flex items-center gap-2">
-                  <Cloud className="w-4 h-4 text-zinc-400" />
-                  <h3 className="text-xs font-semibold text-white">Optional Cloud Mode Relay</h3>
-                </div>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  Execute queued tasks via Cloud runner when PC is offline.
-                </p>
-              </div>
-
-              {/* Toggle */}
-              <label className="flex items-center gap-2 cursor-pointer">
-                <span className="text-xs font-mono text-zinc-400">
-                  {cloudModeEnabled ? 'CONFIGURED' : 'DISABLED'}
-                </span>
-                <input
-                  type="checkbox"
-                  checked={cloudModeEnabled}
-                  onChange={(e) => setCloudModeEnabled(e.target.checked)}
-                  className="w-4 h-4 rounded border-zinc-700 text-blue-600 focus:ring-0 cursor-pointer"
-                />
-              </label>
-            </div>
-
-            {cloudModeEnabled ? (
-              <div className="space-y-3 pt-2 border-t border-[#22252e]">
-                <div className="p-3 bg-[#111318] border border-[#262a34] rounded-md text-xs text-zinc-300">
-                  Cloud mode active: When Windows PC is unreachable, designated cloud VM executes non-host-dependent tasks.
-                </div>
-
-                <div className="space-y-1">
-                  <label className="text-xs text-zinc-300">Cloud Relay Endpoint</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={cloudEndpoint}
-                      onChange={(e) => setCloudEndpoint(e.target.value)}
-                      className="flex-1 h-9 px-3 bg-[#111318] border border-[#2b303b] rounded-md text-xs font-mono text-zinc-100 outline-none"
-                    />
-                    <button
-                      onClick={handleTestCloudConnection}
-                      className="px-3 bg-blue-600 hover:bg-blue-500 text-white rounded-md text-xs font-medium cursor-pointer"
-                    >
-                      Verify
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between text-xs font-mono pt-1 text-zinc-400">
-                  <span>Cloud Fallback Status:</span>
-                  <span className={cloudAuthStatus === 'connected' ? 'text-emerald-400 font-semibold' : 'text-amber-400'}>
-                    {cloudAuthStatus === 'connected' ? 'Active & Ready' : cloudAuthStatus === 'verifying' ? 'Verifying...' : 'Ready for Auth'}
-                  </span>
-                </div>
-              </div>
-            ) : (
-              <div className="p-4 bg-[#111318] border border-[#22252e] rounded-md text-xs text-zinc-500 text-center font-mono">
-                Cloud Mode is currently unconfigured. All execution is strictly routed to your local Windows PC when online.
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 4: SQLITE WAL */}
-      {activeTab === 'sqlite_inspector' && (
-        <div className="w-full p-4 bg-[#16181e] border border-[#252831] rounded-lg space-y-3 font-mono text-xs">
-          <div className="flex items-center justify-between border-b border-[#22252e] pb-2">
-            <span className="text-white font-semibold flex items-center gap-1.5">
-              <Database className="w-4 h-4 text-zinc-400" /> Local SQLite Schema: `intents_wal.db`
-            </span>
-            <span className="text-zinc-500 text-[10px]">WAL mode: PRAGMA journal_mode=WAL;</span>
-          </div>
-
-          <div className="p-3 bg-[#111318] rounded-md border border-[#22252e] space-y-2 text-[11px] text-zinc-300">
-            <div className="text-zinc-500">-- Schema DDL definition</div>
-            <pre className="text-zinc-300 overflow-x-auto text-[10px] leading-relaxed font-mono">
-{`CREATE TABLE durable_intents (
-  seq INTEGER PRIMARY KEY AUTOINCREMENT,
-  intent_id TEXT NOT NULL UNIQUE,
-  command TEXT NOT NULL,
-  working_dir TEXT NOT NULL,
-  base_branch TEXT NOT NULL,
-  causal_hash TEXT NOT NULL,
-  status TEXT CHECK(status IN ('queued','reconciled','skipped')) DEFAULT 'queued',
-  created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);`}
-            </pre>
-          </div>
-
-          <div className="text-xs text-zinc-400 leading-relaxed font-sans">
-            Every command or prompt typed while the Windows host is disconnected is stored with local durability on the phone until reconnected.
-          </div>
-        </div>
-      )}
     </div>
   );
 }

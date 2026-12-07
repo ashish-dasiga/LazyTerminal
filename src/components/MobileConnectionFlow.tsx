@@ -245,7 +245,7 @@ export function MobileConnectionFlow() {
       {/* Accessible Footer Security Badge */}
       <footer className="relative z-10 text-center py-2 text-[11px] text-zinc-500 font-mono flex items-center justify-center gap-1.5 shrink-0">
         <ShieldCheck className="w-3.5 h-3.5 text-zinc-400" />
-        <span>TLS 1.3 · Mutual Ed25519 Token Authentication</span>
+        <span>Same Wi-Fi only · Pairing code required · No cloud relay</span>
       </footer>
     </div>
   );

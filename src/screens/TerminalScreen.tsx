@@ -26,9 +26,8 @@ export function TerminalScreen() {
     }
   }, [activeSession.buffer, autoScrollLocked]);
 
-  // Requirement 1: Exclude automatic system banners, connection handshakes, and reconciliation logs
+  // Hide reconciliation logs; host 'system' lines (AI tool use, CLI hints, signals) stay visible.
   const visibleBuffer = activeSession.buffer.filter((line) => {
-    if (line.type === 'system') return false;
     if (line.type === 'reconciled_exec') return false;
     return true;
   });
@@ -143,7 +142,11 @@ export function TerminalScreen() {
             <div
               key={line.id}
               className={`py-0.5 whitespace-pre-wrap break-all leading-relaxed ${
-                line.type === 'error' ? 'text-rose-400' : 'text-zinc-300'
+                line.type === 'error'
+                  ? 'text-rose-400'
+                  : line.type === 'system'
+                  ? 'text-sky-400/80 text-xs'
+                  : 'text-zinc-300'
               }`}
               dangerouslySetInnerHTML={{ __html: parseAnsiToHtml(line.content) }}
             />
@@ -205,7 +208,9 @@ export function TerminalScreen() {
             </>
           ) : (
             <>
-              <span className="text-zinc-400 font-medium">PS</span>
+              <span className="text-zinc-400 font-medium">
+                {/powershell/i.test(activeSession.title) ? 'PS' : '$'}
+              </span>
               <span className="truncate max-w-[220px] font-medium">{promptPath}</span>
               <span className="text-zinc-500 font-bold">&gt;</span>
             </>
