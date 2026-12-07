@@ -35,14 +35,16 @@
     "productName": "Lazy Terminal",
     "copyright": "Copyright © 2026 Lazy Terminal",
     "directories": {
-      "output": "dist-installer"
+      "output": "dist-installer",
+      "buildResources": "installer"
     },
     "files": [
       "dist/**/*",
+      "!dist/downloads/**",
       "dist-electron/**/*",
-      "public/downloads/app_icon.ico",
-      "icon.jpeg",
-      "package.json"
+      "installer/icon.ico",
+      "package.json",
+      "!node_modules/**/*"
     ],
     "win": {
       "target": [
@@ -53,21 +55,28 @@
           ]
         }
       ],
-      "icon": "public/downloads/app_icon.ico",
+      "icon": "installer/icon.ico",
       "artifactName": "LazyTerminal-Windows-Setup.exe"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
+      "allowElevation": true,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
       "shortcutName": "Lazy Terminal",
-      "installerIcon": "public/downloads/app_icon.ico",
-      "uninstallerIcon": "public/downloads/app_icon.ico",
+      "uninstallDisplayName": "Lazy Terminal",
+      "installerIcon": "installer/icon.ico",
+      "uninstallerIcon": "installer/icon.ico",
+      "installerHeaderIcon": "installer/icon.ico",
+      "installerSidebar": "installer/installerSidebar.bmp",
+      "uninstallerSidebar": "installer/uninstallerSidebar.bmp",
       "license": "LICENSE.txt",
-      "runAfterFinish": true
-    }
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false
+    },
+    "publish": null
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

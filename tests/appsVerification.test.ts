@@ -187,16 +187,16 @@ async function runPlaywrightAppsVerification() {
     await page.waitForTimeout(500);
 
     // Verify .EXE download link
-    const exeLink = page.locator('a[download="LazyTerminal-Windows-Setup.exe"]').first();
+    const exeLink = page.locator('a:has-text("Download EXE")').first();
     assert.ok(await exeLink.isVisible({ timeout: 3000 }), 'Windows .EXE download button must be visible');
     const exeHref = await exeLink.getAttribute('href');
-    assert.strictEqual(exeHref, '/downloads/LazyTerminal-Windows-Setup.exe');
+    assert.ok(exeHref?.endsWith('/releases/latest/download/LazyTerminal-Windows-Setup.exe'), `unexpected EXE link ${exeHref}`);
 
     // Verify .APK download link
-    const apkLink = page.locator('a[download="LazyTerminal.apk"]').first();
+    const apkLink = page.locator('a:has-text("Download APK")').first();
     assert.ok(await apkLink.isVisible({ timeout: 3000 }), 'Android .APK download button must be visible');
     const apkHref = await apkLink.getAttribute('href');
-    assert.strictEqual(apkHref, '/downloads/LazyTerminal.apk');
+    assert.ok(apkHref?.endsWith('/releases/latest/download/LazyTerminal.apk'), `unexpected APK link ${apkHref}`);
 
     // Verify official app icon (/icon.jpeg) is displayed on portal
     const portalIcon = page.locator('img[src*="icon.jpeg"], img[alt="Lazy Terminal Icon"]').first();

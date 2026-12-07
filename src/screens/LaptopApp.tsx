@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useRelay } from '../context/RelayContext';
+import { isDesktopShell } from '../utils/platform';
 import {
   Server,
   Key,
@@ -115,6 +116,7 @@ export function LaptopApp() {
         </div>
 
         <div className="flex items-center gap-3">
+          {!isDesktopShell() && (
           <button
             onClick={() => setActiveFrontend('mobile')}
             className="flex items-center gap-1.5 px-2.5 py-1 bg-[#1e222b] hover:bg-[#272c37] border border-[#2e3442] rounded text-xs text-zinc-200 cursor-pointer transition-colors"
@@ -123,6 +125,7 @@ export function LaptopApp() {
             <Smartphone className="w-3.5 h-3.5 text-zinc-400" />
             <span>Switch to Mobile App</span>
           </button>
+          )}
 
           <div className="flex items-center gap-2 text-zinc-500">
             <span className="w-3 h-0.5 bg-zinc-500 rounded inline-block" />
