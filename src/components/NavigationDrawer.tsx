@@ -31,7 +31,6 @@ export function NavigationDrawer() {
     setFileModal,
     device, 
     intentQueue,
-    currentUser,
     disconnectMobile
   } = useRelay();
 
@@ -78,18 +77,17 @@ export function NavigationDrawer() {
       label: 'Preview',
       description: 'Web servers & tunnel output',
       icon: <Globe className="w-4 h-4 text-zinc-400" />,
-      badge: 'Port 5173',
     },
     {
       id: 'settings',
       label: 'Settings',
-      description: 'Account, connection & theme settings',
+      description: 'Connection & terminal settings',
       icon: <Settings className="w-4 h-4 text-zinc-400" />,
     },
     {
       id: 'more',
       label: 'More options',
-      description: 'Offline queue, SQLite WAL & diagnostics',
+      description: 'Offline queue, CLI tools & diagnostics',
       icon: <MoreHorizontal className="w-4 h-4 text-zinc-400" />,
       badge: queuedCount > 0 ? `${queuedCount} queued` : undefined,
     },
@@ -114,10 +112,10 @@ export function NavigationDrawer() {
         <div className="p-4 border-b border-[#242730] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-md bg-[#1e2129] border border-[#2d323e] flex items-center justify-center text-zinc-200 font-bold text-xs font-mono">
-              RD
+              LT
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-zinc-100 tracking-tight">Remote Development</h2>
+              <h2 className="text-sm font-semibold text-zinc-100 tracking-tight">Lazy Terminal</h2>
               <span className="text-[11px] text-zinc-400">Navigation</span>
             </div>
           </div>
@@ -306,11 +304,11 @@ export function NavigationDrawer() {
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <div className="w-7 h-7 rounded-full bg-[#242833] border border-[#323746] flex items-center justify-center text-xs font-semibold text-zinc-200">
-                {currentUser.username[0]?.toUpperCase()}
+                {(device.deviceName || 'PC')[0]?.toUpperCase()}
               </div>
               <div className="min-w-0">
-                <div className="text-xs font-medium text-zinc-200 truncate">{currentUser.username}</div>
-                <div className="text-[11px] text-zinc-400 truncate">{currentUser.email}</div>
+                <div className="text-xs font-medium text-zinc-200 truncate">{device.deviceName || 'Windows PC'}</div>
+                <div className="text-[11px] text-zinc-400 truncate">{device.ip ? `${device.ip}:${device.port}` : 'Not connected'}</div>
               </div>
             </div>
 

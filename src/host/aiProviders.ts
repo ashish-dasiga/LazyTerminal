@@ -491,6 +491,11 @@ async function runClaudePromptTurn(
     '--output-format',
     'stream-json',
     '--verbose',
+    // Print mode cannot show approval prompts on the phone, so without a permission mode every
+    // file edit is silently refused. acceptEdits lets Claude edit files in the workspace while
+    // shell commands still need approval. Override with LAZY_TERMINAL_CLAUDE_PERMISSION_MODE.
+    '--permission-mode',
+    process.env.LAZY_TERMINAL_CLAUDE_PERMISSION_MODE || 'acceptEdits',
     ...(opts.providerSessionId ? ['--resume', opts.providerSessionId] : []),
   ];
   const spec = resolveWindowsExecutableSpawn(opts.executablePath, cliArgs);

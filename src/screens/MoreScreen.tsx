@@ -91,7 +91,7 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
       <div>
         <h2 className="text-sm font-semibold text-zinc-100 tracking-tight">More Options & Offline Engine</h2>
         <p className="text-xs text-zinc-400 mt-0.5">
-          Local SQLite queue, offline drafting, cloud fallback, and diagnostics
+          Offline command queue, CLI tools, and settings
         </p>
       </div>
 
@@ -195,14 +195,14 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
             </div>
             <div>
               <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-zinc-100">Offline Queue & Cloud Mode</span>
+                <span className="text-xs font-semibold text-zinc-100">Offline Queue</span>
                 {queuedCount > 0 && (
                   <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300">
                     {queuedCount} pending
                   </span>
                 )}
               </div>
-              <div className="text-[11px] text-zinc-400">Durable SQLite WAL ledger and cloud relay configuration</div>
+              <div className="text-[11px] text-zinc-400">Commands saved on this phone while the PC is offline</div>
             </div>
           </div>
           <ChevronRight className="w-4 h-4 text-zinc-500" />
