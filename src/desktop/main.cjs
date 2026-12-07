@@ -23,10 +23,8 @@ app.on('second-instance', () => {
 
 async function startBackendAndCreateWindow() {
   const iconCandidates = [
-    path.join(__dirname, '..', 'public', 'downloads', 'app_icon.ico'),
     path.join(__dirname, 'app_icon.ico'),
     path.join(__dirname, '..', 'icon.jpeg'),
-    path.join(process.resourcesPath || '', 'app', 'public', 'downloads', 'app_icon.ico'),
   ];
   const resolvedIcon = iconCandidates.find((p) => fs.existsSync(p));
 

@@ -105,7 +105,7 @@ test.describe.serial('Lazy Terminal — Real Android Emulator APK + Windows PC C
       'No booted Android emulator detected via adb; boot LazyTerminalE2E AVD to execute APK WebView CDP E2E.'
     );
 
-    const apkPath = path.resolve(process.cwd(), 'public', 'downloads', 'LazyTerminal.apk');
+    const apkPath = path.resolve(process.cwd(), 'dist-apk', 'LazyTerminal.apk');
     expect(fs.existsSync(apkPath)).toBe(true);
     fs.mkdirSync(EMULATOR_SCREENSHOT_DIR, { recursive: true });
 

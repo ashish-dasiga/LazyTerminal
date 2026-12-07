@@ -29,15 +29,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build frontend site
+      - name: Build download site
+        env:
+          # Download buttons point at this repo's latest GitHub Release
+          VITE_GITHUB_REPO: ${{ github.repository }}
         run: npm run build
 
-      - name: Ensure downloads and assets are in dist
+      - name: Add site assets
         run: |
-          mkdir -p dist/downloads
-          cp -r public/downloads/* dist/downloads/ || true
-          cp icon.jpeg dist/icon.jpeg || true
-          cp public/favicon.ico dist/favicon.ico || true
+          cp icon.jpeg dist/icon.jpeg
+          cp public/favicon.ico dist/favicon.ico
           touch dist/.nojekyll
 
       - name: Deploy to gh-pages branch

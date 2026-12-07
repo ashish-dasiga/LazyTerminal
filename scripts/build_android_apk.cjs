@@ -1,24 +1,69 @@
 const fs = require('fs');
 const path = require('path');
-const { execSync } = require('child_process');
+const { execSync, execFileSync } = require('child_process');
 
 const PROJECT_ROOT = path.resolve(__dirname, '..');
 const BUILD_DIR = path.join(PROJECT_ROOT, 'build_android');
+const OUTPUT_DIR = path.join(PROJECT_ROOT, 'dist-apk');
+const IS_WIN = process.platform === 'win32';
 const userHome = process.env.USERPROFILE || process.env.HOME || 'C:\\Users\\Default';
 const SDK_DIR = process.env.ANDROID_HOME || process.env.ANDROID_SDK_ROOT || path.join(userHome, 'tools', 'android-sdk');
-const BUILD_TOOLS = path.join(SDK_DIR, 'build-tools', '34.0.0');
-const ANDROID_JAR = fs.existsSync(path.join(SDK_DIR, 'platforms', 'android-34', 'android.jar'))
-  ? path.join(SDK_DIR, 'platforms', 'android-34', 'android.jar')
-  : path.join(SDK_DIR, 'platforms', 'android-34-2', 'android.jar');
-const JAVA_BIN = process.env.JAVA_HOME ? path.join(process.env.JAVA_HOME, 'bin') : 'C:\\Program Files\\Microsoft\\jdk-17.0.20.101-hotspot\\bin';
-const KEYSTORE = path.join(userHome, '.android', 'debug.keystore');
 
-const aapt2 = path.join(BUILD_TOOLS, 'aapt2.exe');
-const d8 = path.join(BUILD_TOOLS, 'd8.bat');
-const zipalign = path.join(BUILD_TOOLS, 'zipalign.exe');
-const apksigner = path.join(BUILD_TOOLS, 'apksigner.bat');
-const javac = path.join(JAVA_BIN, 'javac.exe');
-const jar = path.join(JAVA_BIN, 'jar.exe');
+// Pick a build-tools / platform folder: env override, else 34, else the newest installed.
+function pickSdkDir(parent, preferred, envName) {
+  if (process.env[envName]) return path.join(parent, process.env[envName]);
+  if (fs.existsSync(path.join(parent, preferred))) return path.join(parent, preferred);
+  const found = fs.existsSync(parent)
+    ? fs.readdirSync(parent).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).reverse()
+    : [];
+  if (!found.length) throw new Error(`No Android SDK folder found in ${parent}. Set ANDROID_HOME.`);
+  return path.join(parent, found[0]);
+}
+const BUILD_TOOLS = pickSdkDir(path.join(SDK_DIR, 'build-tools'), '34.0.0', 'ANDROID_BUILD_TOOLS_VERSION');
+const ANDROID_JAR = path.join(pickSdkDir(path.join(SDK_DIR, 'platforms'), 'android-34', 'ANDROID_PLATFORM'), 'android.jar');
+const JAVA_HOME = process.env.JAVA_HOME || (IS_WIN ? 'C:\\Program Files\\Microsoft\\jdk-17.0.20.101-hotspot' : '');
+const JAVA_BIN = JAVA_HOME ? path.join(JAVA_HOME, 'bin') : '';
+const javaEnv = JAVA_HOME ? { ...process.env, JAVA_HOME } : process.env;
+
+const exe = (dir, name) => path.join(dir, IS_WIN ? `${name}.exe` : name);
+const bat = (dir, name) => path.join(dir, IS_WIN ? `${name}.bat` : name);
+const jdkTool = (name) => (JAVA_BIN ? exe(JAVA_BIN, name) : name);
+
+const aapt2 = exe(BUILD_TOOLS, 'aapt2');
+const d8 = bat(BUILD_TOOLS, 'd8');
+const zipalign = exe(BUILD_TOOLS, 'zipalign');
+const apksigner = bat(BUILD_TOOLS, 'apksigner');
+const javac = jdkTool('javac');
+const jar = jdkTool('jar');
+const keytool = jdkTool('keytool');
+
+// Version: APP_VERSION (CI sets it from the release tag) or package.json; versionCode must grow
+// for Android to accept an update, so CI passes ANDROID_VERSION_CODE (the run number).
+const pkg = JSON.parse(fs.readFileSync(path.join(PROJECT_ROOT, 'package.json'), 'utf8'));
+const VERSION_NAME = (process.env.APP_VERSION || pkg.version).replace(/^v/, '');
+const VERSION_CODE = parseInt(process.env.ANDROID_VERSION_CODE || '1', 10);
+
+// Signing: a stable release key keeps updates installable over older versions.
+// Set ANDROID_KEYSTORE_PATH + ANDROID_KEYSTORE_PASSWORD (+ ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD).
+// Without them, the local debug keystore is used (created if missing).
+let KEYSTORE = process.env.ANDROID_KEYSTORE_PATH;
+let KS_PASS = process.env.ANDROID_KEYSTORE_PASSWORD;
+let KEY_ALIAS = process.env.ANDROID_KEY_ALIAS;
+let KEY_PASS = process.env.ANDROID_KEY_PASSWORD || KS_PASS;
+if (!KEYSTORE) {
+  KEYSTORE = path.join(userHome, '.android', 'debug.keystore');
+  KS_PASS = 'android';
+  KEY_PASS = 'android';
+  KEY_ALIAS = 'androiddebugkey';
+  if (!fs.existsSync(KEYSTORE)) {
+    console.warn('No signing key configured: creating a debug keystore. Updates signed with a different key will not install over this build.');
+    fs.mkdirSync(path.dirname(KEYSTORE), { recursive: true });
+    execFileSync(keytool, ['-genkeypair', '-v', '-keystore', KEYSTORE, '-storepass', 'android', '-keypass', 'android',
+      '-alias', 'androiddebugkey', '-keyalg', 'RSA', '-keysize', '2048', '-validity', '10000',
+      '-dname', 'CN=Android Debug,O=Android,C=US'], { stdio: 'inherit', env: javaEnv });
+  }
+}
+KEY_ALIAS = KEY_ALIAS || 'lazyterminal';
 
 console.log('=== Building Real Installable Android APK (Universal Compatibility) ===');
 
@@ -33,21 +78,9 @@ fs.mkdirSync(path.join(BUILD_DIR, 'bin', 'classes'), { recursive: true });
 fs.mkdirSync(path.join(BUILD_DIR, 'bin', 'dex'), { recursive: true });
 fs.mkdirSync(path.join(BUILD_DIR, 'assets', 'www'), { recursive: true });
 
-// 2. Generate icon PNG from icon.jpeg
+// 2. App icon (committed PNG, generated from icon.jpeg)
 console.log('1. Preparing icon asset...');
-try {
-  execSync(`powershell -Command "Add-Type -AssemblyName System.Drawing; ` +
-    `$img = [System.Drawing.Image]::FromFile('${path.join(PROJECT_ROOT, 'icon.jpeg')}'); ` +
-    `$bmp = New-Object System.Drawing.Bitmap 192, 192; ` +
-    `$g = [System.Drawing.Graphics]::FromImage($bmp); ` +
-    `$g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; ` +
-    `$g.DrawImage($img, 0, 0, 192, 192); ` +
-    `$bmp.Save('${path.join(BUILD_DIR, 'res', 'drawable', 'icon.png')}', [System.Drawing.Imaging.ImageFormat]::Png); ` +
-    `$g.Dispose(); $bmp.Dispose(); $img.Dispose();"`, { stdio: 'inherit' });
-} catch (e) {
-  console.warn('Fallback: Copy existing app_icon_192.png if present');
-  fs.copyFileSync(path.join(PROJECT_ROOT, 'public', 'app_icon_192.png'), path.join(BUILD_DIR, 'res', 'drawable', 'icon.png'));
-}
+fs.copyFileSync(path.join(PROJECT_ROOT, 'installer', 'android', 'icon.png'), path.join(BUILD_DIR, 'res', 'drawable', 'icon.png'));
 
 // 3. Write strings.xml
 fs.writeFileSync(path.join(BUILD_DIR, 'res', 'values', 'strings.xml'), `<?xml version="1.0" encoding="utf-8"?>
@@ -60,8 +93,8 @@ fs.writeFileSync(path.join(BUILD_DIR, 'res', 'values', 'strings.xml'), `<?xml ve
 const manifest = `<?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.lazyterm.app"
-    android:versionCode="1"
-    android:versionName="1.0.0">
+    android:versionCode="${VERSION_CODE}"
+    android:versionName="${VERSION_NAME}">
 
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
@@ -75,7 +108,6 @@ const manifest = `<?xml version="1.0" encoding="utf-8"?>
         android:supportsRtl="true"
         android:hardwareAccelerated="true"
         android:usesCleartextTraffic="true"
-        android:debuggable="true"
         android:theme="@android:style/Theme.Black.NoTitleBar">
         <activity
             android:name="com.lazyterm.app.MainActivity"
@@ -214,18 +246,20 @@ function getAllFiles(dir) {
     if (stat && stat.isDirectory()) {
       results = results.concat(getAllFiles(file));
     } else if (file.endsWith('.class')) {
-      results.push(`"${file}"`);
+      results.push(file);
     }
   });
   return results;
 }
-const classFiles = getAllFiles(classesDir).join(' ');
+const classFiles = getAllFiles(classesDir);
+const d8Args = ['--min-api', '21', '--lib', ANDROID_JAR, '--output', dexOutputDir, ...classFiles];
 
-execSync(`"${d8}" --min-api 21 --lib "${ANDROID_JAR}" --output "${dexOutputDir}" ${classFiles}`, {
-  env: { ...process.env, JAVA_HOME: 'C:\\Program Files\\Microsoft\\jdk-17.0.20.101-hotspot' },
-  shell: true,
-  stdio: 'inherit'
-});
+// Inner classes are named like MainActivity$1.class, so never pass them through a POSIX shell.
+if (IS_WIN) {
+  execSync(`"${d8}" ${d8Args.map((a) => `"${a}"`).join(' ')}`, { env: javaEnv, shell: true, stdio: 'inherit' });
+} else {
+  execFileSync(d8, d8Args, { env: javaEnv, stdio: 'inherit' });
+}
 
 // 11. Add classes.dex and assets using Java jar tool with Unix forward slashes
 console.log('7. Packaging classes.dex and assets with Unix forward slashes...');
@@ -248,8 +282,8 @@ execSync(`"${zipalign}" -f -p 4 "${unalignedApk}" "${alignedApk}"`, { stdio: 'in
 
 // 13. Sign the APK with apksigner (v1, v2, v3 enabled, min-sdk 21)
 console.log('9. Signing APK with apksigner (v1, v2, v3 schemes)...');
-execSync(`"${apksigner}" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --min-sdk-version 21 --ks "${KEYSTORE}" --ks-pass pass:android --key-pass pass:android --ks-key-alias androiddebugkey "${alignedApk}"`, {
-  env: { ...process.env, JAVA_HOME: 'C:\\Program Files\\Microsoft\\jdk-17.0.20.101-hotspot' },
+execSync(`"${apksigner}" sign --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true --min-sdk-version 21 --ks "${KEYSTORE}" --ks-pass env:LT_KS_PASS --key-pass env:LT_KEY_PASS --ks-key-alias "${KEY_ALIAS}" "${alignedApk}"`, {
+  env: { ...javaEnv, LT_KS_PASS: KS_PASS, LT_KEY_PASS: KEY_PASS },
   shell: true,
   stdio: 'inherit'
 });
@@ -257,26 +291,17 @@ execSync(`"${apksigner}" sign --v1-signing-enabled true --v2-signing-enabled tru
 // 14. Verify APK signature
 console.log('10. Verifying APK signature...');
 execSync(`"${apksigner}" verify --verbose "${alignedApk}"`, {
-  env: { ...process.env, JAVA_HOME: 'C:\\Program Files\\Microsoft\\jdk-17.0.20.101-hotspot' },
+  env: javaEnv,
   shell: true,
   stdio: 'inherit'
 });
 
-// 15. Copy output to public/downloads/LazyTerminal.apk
-const targetApk = path.join(PROJECT_ROOT, 'public', 'downloads', 'LazyTerminal.apk');
-const targetDebugApk = path.join(PROJECT_ROOT, 'public', 'downloads', 'lazy-terminal-debug.apk');
-fs.mkdirSync(path.dirname(targetApk), { recursive: true });
+// 15. Copy output to dist-apk/LazyTerminal.apk (CI attaches it to the GitHub Release)
+fs.mkdirSync(OUTPUT_DIR, { recursive: true });
+const targetApk = path.join(OUTPUT_DIR, 'LazyTerminal.apk');
 fs.copyFileSync(alignedApk, targetApk);
-fs.copyFileSync(alignedApk, targetDebugApk);
-
-// Also copy to dist/downloads if dist exists
-const distApk = path.join(PROJECT_ROOT, 'dist', 'downloads', 'LazyTerminal.apk');
-if (fs.existsSync(path.dirname(distApk))) {
-  fs.copyFileSync(alignedApk, distApk);
-  fs.copyFileSync(alignedApk, path.join(PROJECT_ROOT, 'dist', 'downloads', 'lazy-terminal-debug.apk'));
-}
 
 const stats = fs.statSync(targetApk);
-console.log(`\nSUCCESS: Valid Android APK compiled and signed!`);
+console.log(`\nSUCCESS: Android APK v${VERSION_NAME} (${VERSION_CODE}) built and signed.`);
 console.log(`Location: ${targetApk}`);
 console.log(`Size: ${(stats.size / 1024).toFixed(1)} KB (${stats.size} bytes)`);

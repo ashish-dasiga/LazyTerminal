@@ -15,3 +15,5 @@ dist-installer/
 /context/
 *.spec
 __pycache__/
+dist-apk/
+!installer/android/*.png

@@ -15,6 +15,7 @@ import { LaptopApp } from './screens/LaptopApp';
 import { SimpleDownloadPortal } from './screens/SimpleDownloadPortal';
 import { ReconciliationModal } from './components/ReconciliationModal';
 import { ProjectSwitchDrawer } from './components/ProjectSwitchDrawer';
+import { isDesktopShell } from './utils/platform';
 
 function AppContent() {
   const { 
@@ -30,6 +31,11 @@ function AppContent() {
 
   // Check URL query parameters for view overrides (e.g. ?view=mobile or ?view=laptop for E2E tests)
   useEffect(() => {
+    // The installed Windows app is the PC host only: always show the laptop view.
+    if (isDesktopShell()) {
+      setActiveFrontend('laptop');
+      return;
+    }
     const params = new URLSearchParams(window.location.search);
     const view = params.get('view');
     if (view === 'mobile' || view === 'laptop' || view === 'portal') {
@@ -62,6 +68,14 @@ function AppContent() {
         return <TerminalScreen />;
     }
   };
+
+  // Inside the Windows desktop app, never render the phone UI or the download portal,
+  // even if something tries to switch views.
+  useEffect(() => {
+    if (isDesktopShell() && activeFrontend !== 'laptop') {
+      setActiveFrontend('laptop');
+    }
+  }, [activeFrontend, setActiveFrontend]);
 
   // Check if developer view parameter is set
   const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
