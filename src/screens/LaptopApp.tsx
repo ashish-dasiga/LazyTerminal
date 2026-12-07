@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useRelay } from '../context/RelayContext';
+import { getBackendAdapter } from '../services';
 import {
   Server,
   Key,
@@ -47,7 +48,33 @@ export function LaptopApp() {
 
   // 2) Token Window State
   const [tokenCopied, setTokenCopied] = useState(false);
-  const tokenNumber = generatedConnectionKey;
+  const [liveKey, setLiveKey] = useState<string | null>(null);
+  const [connectedPhones, setConnectedPhones] = useState(0);
+  const tokenNumber = liveKey || generatedConnectionKey;
+
+  // The host rotates the code when it expires and counts paired phones; keep the PC window in sync.
+  useEffect(() => {
+    let cancelled = false;
+    const conn = getBackendAdapter().connection as {
+      fetchActiveHostKey?: () => Promise<{ pairingKey: string; connectedClients?: number }>;
+    };
+    if (typeof conn.fetchActiveHostKey !== 'function') return;
+    const poll = () => {
+      conn.fetchActiveHostKey!()
+        .then((res) => {
+          if (cancelled) return;
+          if (res?.pairingKey) setLiveKey(res.pairingKey);
+          setConnectedPhones(res?.connectedClients ?? 0);
+        })
+        .catch(() => {});
+    };
+    poll();
+    const timer = setInterval(poll, 4000);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [generatedConnectionKey]);
 
   // 3) Server status
   const isServerRunning = device.backendServerStatus === 'running';
@@ -63,7 +90,7 @@ export function LaptopApp() {
   };
 
   const handleCopyToken = () => {
-    navigator.clipboard?.writeText(generatedConnectionKey);
+    navigator.clipboard?.writeText(tokenNumber);
     setTokenCopied(true);
     setTimeout(() => setTokenCopied(false), 2000);
   };
@@ -231,7 +258,7 @@ export function LaptopApp() {
 
               {!isConnected && tokenNumber && (
                 <button
-                  onClick={() => connectWithKey(generatedConnectionKey)}
+                  onClick={() => connectWithKey(tokenNumber)}
                   className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 text-white rounded-md cursor-pointer transition-colors flex items-center gap-1.5 text-xs font-medium shadow-sm"
                   title="Pair directly from loopback host view"
                 >
@@ -245,13 +272,19 @@ export function LaptopApp() {
           {!isConnected && (
             <div className="mx-3.5 mb-3.5 p-3 bg-[#121418] border border-[#222630] rounded-md flex items-center justify-between text-xs text-zinc-400">
               <div className="flex items-center gap-2.5">
-                <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping shrink-0" />
+                <span
+                  className={`w-2 h-2 rounded-full shrink-0 ${
+                    connectedPhones > 0 ? 'bg-emerald-400' : 'bg-amber-400 animate-ping'
+                  }`}
+                />
                 <span>
-                  Waiting for Android client to connect with this token on the local network...
+                  {connectedPhones > 0
+                    ? `${connectedPhones} phone${connectedPhones === 1 ? '' : 's'} connected to this PC.`
+                    : 'Waiting for your phone to connect with this code on the local network...'}
                 </span>
               </div>
               <span className="text-[11px] text-zinc-500 font-mono hidden sm:inline">
-                Port: 9871 / 3000
+                Port: {device.port || 9871}
               </span>
             </div>
           )}

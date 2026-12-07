@@ -17,10 +17,10 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
       await page.goto('/?view=mobile');
 
       // The new card heading
-      await expect(page.locator('h1')).toHaveText('Pair with Windows PC');
+      await expect(page.locator('h1')).toHaveText('Connect to Windows PC');
 
       // Primary pairing code input is present
-      const pairingInput = page.locator('#pairing-code');
+      const pairingInput = page.locator('#pairing-code-input');
       await expect(pairingInput).toBeVisible();
 
       // Primary action button is present
@@ -28,7 +28,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
       await expect(connectBtn).toBeVisible();
 
       // Security footer is present
-      await expect(page.locator('text=TLS 1.3 · Mutual Ed25519 Token Authentication')).toBeVisible();
+      await expect(page.locator('text=Same Wi-Fi only · Pairing code required · No cloud relay')).toBeVisible();
     });
 
     test('obsolete header and simulated status indicators are completely removed', async ({ page }) => {
@@ -56,7 +56,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
     test('pairing field starts completely blank and 784-291 is not rendered', async ({ page }) => {
       await page.goto('/?view=mobile');
 
-      const pairingInput = page.locator('#pairing-code');
+      const pairingInput = page.locator('#pairing-code-input');
       await expect(pairingInput).toBeVisible();
 
       // Field value must be blank
@@ -72,7 +72,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
       await page.goto('/?view=mobile');
 
       // Real brand logo image is rendered inside the card
-      const logoImg = page.locator('img[alt="Lazy Terminal logo"]');
+      const logoImg = page.locator('img[alt="Lazy Terminal Logo"]');
       await expect(logoImg).toBeVisible();
       expect(await logoImg.getAttribute('src')).toContain('icon.jpeg');
 
@@ -81,7 +81,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
       await expect(bgWatermark).toBeAttached();
 
       // Clicking in the center of the screen does not get intercepted by the background watermark
-      const input = page.locator('#pairing-code');
+      const input = page.locator('#pairing-code-input');
       await input.click();
       await expect(input).toBeFocused();
     });
@@ -95,7 +95,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
       });
       expect(isOverflowing).toBe(false);
 
-      await expect(page.locator('#pairing-code')).toBeVisible();
+      await expect(page.locator('#pairing-code-input')).toBeVisible();
       await expect(page.getByRole('button', { name: 'Connect to PC' })).toBeVisible();
     });
   });
@@ -108,7 +108,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
       await expect(submitBtn).toBeDisabled();
 
       // Try typing spaces then deleting
-      const input = page.locator('#pairing-code');
+      const input = page.locator('#pairing-code-input');
       await input.fill('   ');
       await expect(submitBtn).toBeDisabled();
     });
@@ -116,7 +116,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
     test('invalid or incomplete input shows actionable validation message', async ({ page }) => {
       await page.goto('/?view=mobile');
 
-      const input = page.locator('#pairing-code');
+      const input = page.locator('#pairing-code-input');
       await input.fill('123'); // Less than 6 digits
 
       // Submit via Enter key
@@ -131,7 +131,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
     test('auto-formats input cleanly with hyphen as digits are entered', async ({ page }) => {
       await page.goto('/?view=mobile');
 
-      const input = page.locator('#pairing-code');
+      const input = page.locator('#pairing-code-input');
       await input.fill('481920');
 
       // Should automatically format to 481-920
@@ -163,7 +163,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
 
       await page.goto('/?view=mobile');
 
-      const input = page.locator('#pairing-code');
+      const input = page.locator('#pairing-code-input');
       await input.fill('654-321');
 
       const submitBtn = page.getByRole('button', { name: 'Connect to PC' });
@@ -203,7 +203,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
 
       await page.goto('/?view=mobile');
 
-      const input = page.locator('#pairing-code');
+      const input = page.locator('#pairing-code-input');
       await input.fill('999-999');
 
       const submitBtn = page.getByRole('button', { name: 'Connect to PC' });
@@ -216,7 +216,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
 
       // Failed request never produces a false connected state
       await expect(page.locator('nav button:has-text("Terminal")')).not.toBeVisible();
-      await expect(page.locator('#pairing-code')).toBeVisible();
+      await expect(page.locator('#pairing-code-input')).toBeVisible();
 
       // Retry button resets error and focuses input
       const retryBtn = page.locator('button:has-text("Retry")');
@@ -233,7 +233,7 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
 
       await page.goto('/?view=mobile');
 
-      const input = page.locator('#pairing-code');
+      const input = page.locator('#pairing-code-input');
       await input.fill('111-222');
 
       const submitBtn = page.getByRole('button', { name: 'Connect to PC' });
@@ -256,9 +256,9 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
       await expect(page.locator('text=Download APK')).toBeVisible();
       await expect(page.locator('text=Download EXE')).toBeVisible();
 
-      // Laptop route
+      // PC host route shows the live pairing code window
       await page.goto('/?view=laptop');
-      await expect(page.locator('text=Windows 11').first()).toBeVisible();
+      await expect(page.locator('text=Token Window').first()).toBeVisible();
     });
 
     test('accessible controls and keyboard-operable submit', async ({ page }) => {
@@ -268,15 +268,15 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
       await page.goto('/?view=mobile');
 
       // Accessible label
-      const label = page.locator('label[for="pairing-code"]');
-      await expect(label).toHaveText('Pairing Code');
+      const label = page.locator('label[for="pairing-code-input"]');
+      await expect(label).toHaveText('6-Digit Pairing Code');
 
       // Accessible button
       const button = page.getByRole('button', { name: 'Connect to PC' });
       await expect(button).toBeVisible();
 
       // Keyboard navigation: focus input, type, press enter
-      const input = page.locator('#pairing-code');
+      const input = page.locator('#pairing-code-input');
       await input.focus();
       await page.keyboard.type('123456');
 

@@ -102,6 +102,11 @@ export class PairingManager {
   }
 
   public getCurrentKeyEnvelope(): GenerateKeyResponse {
+    // The PC window keeps showing whatever this returns, so an expired code would sit on screen
+    // and every phone attempt would be rejected. Issue a fresh code once the old one expires.
+    if (this.keyExpiresAt <= this.nowFn() && this.getServerStatus() === 'running') {
+      return this.rotatePairingKey('expired_auto_rotate');
+    }
     const now = this.nowFn();
     const remainingSeconds = Math.max(0, Math.ceil((this.keyExpiresAt - now) / 1000));
     const ip = getLocalLanIp(this.config.hostBind);
@@ -109,6 +114,7 @@ export class PairingManager {
       pairingKey: this.activePairingKey,
       expiresInSeconds: remainingSeconds,
       qrPayload: `relay://pair?host=${ip}&port=${this.config.hostPort}&key=${this.activePairingKey}`,
+      connectedClients: this.activeSessions.size,
     };
   }
 

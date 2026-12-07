@@ -479,6 +479,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // Hydrate workspaces, persistent terminal sessions, CLI tools, and dev servers once authenticated
+  const workspaceSelectionGenRef = useRef(0);
   const syncConnectedHostState = useCallback(async () => {
     const adapter = getBackendAdapter();
     if (adapter.isMock) return;
@@ -486,7 +487,12 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     let resolvedWorkspacePath = '';
     if (adapter.workspace) {
       try {
+        const selectionGenAtStart = workspaceSelectionGenRef.current;
         const wsState = await adapter.workspace.getState();
+        // If the user picked a workspace while this was in flight, don't overwrite it with stale state
+        if (workspaceSelectionGenRef.current !== selectionGenAtStart) {
+          throw new Error('workspace selection changed during sync; keeping user choice');
+        }
         const combined: WorkspaceInfo[] = [];
         if (wsState.activeWorkspace) {
           combined.push(wsState.activeWorkspace);
@@ -738,6 +744,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
 
     const adapter = getBackendAdapter();
     if (!adapter.isMock && adapter.workspace) {
+      workspaceSelectionGenRef.current += 1;
       const res = await adapter.workspace.selectWorkspace(trimmed);
       const selectedProj = workspaceInfoToProject(res.workspace, []);
       const combined: WorkspaceInfo[] = [res.workspace];
