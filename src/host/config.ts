@@ -1,5 +1,21 @@
 import path from 'path';
 import fs from 'fs';
+import os from 'os';
+
+/** Every drive on a Windows PC (C:\, D:\, ...) or "/" elsewhere. */
+export function listFilesystemRoots(): string[] {
+  if (process.platform !== 'win32') return ['/'];
+  const roots: string[] = [];
+  for (let c = 67; c <= 90; c++) {
+    const drive = `${String.fromCharCode(c)}:\\`;
+    try {
+      if (fs.existsSync(drive)) roots.push(drive);
+    } catch {
+      // drive not ready (e.g. empty card reader)
+    }
+  }
+  return roots.length > 0 ? roots : [path.parse(os.homedir()).root];
+}
 
 export interface HostConfig {
   hostPort: number;
@@ -15,16 +31,28 @@ export interface HostConfig {
 }
 
 export function loadHostConfig(env: NodeJS.ProcessEnv = process.env): HostConfig {
-  const defaultWorkspaceRoot = path.resolve(env.LAZY_TERMINAL_WORKSPACE_ROOT || process.cwd());
-
   const configuredRoots = (env.LAZY_TERMINAL_ALLOWED_ROOTS || '')
     .split(/[;,]/)
     .map((r) => r.trim())
     .filter(Boolean)
     .map((r) => path.resolve(r));
 
+  // By default a paired phone can reach the whole PC, like sitting at it: every drive is allowed and
+  // the terminal starts in the user's home folder (not the app's install folder). Setting
+  // LAZY_TERMINAL_ALLOWED_ROOTS, or LAZY_TERMINAL_FULL_PC_ACCESS=false, restricts it again.
+  const fullPcAccess =
+    configuredRoots.length === 0 && (env.LAZY_TERMINAL_FULL_PC_ACCESS || '').toLowerCase() !== 'false';
+
+  const defaultWorkspaceRoot = path.resolve(
+    env.LAZY_TERMINAL_WORKSPACE_ROOT || (fullPcAccess ? os.homedir() : process.cwd()),
+  );
+
   const allowedRoots = Array.from(
-    new Set([defaultWorkspaceRoot, ...configuredRoots])
+    new Set([
+      defaultWorkspaceRoot,
+      ...configuredRoots,
+      ...(fullPcAccess ? listFilesystemRoots() : []),
+    ])
   );
 
   return {

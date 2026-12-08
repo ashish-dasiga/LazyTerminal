@@ -21,7 +21,14 @@ export interface RunningHostServer {
 
 export async function startHostCompanionServer(
   customConfig?: Partial<HostConfig>,
-  options?: { silentLogger?: boolean }
+  options?: {
+    silentLogger?: boolean;
+    /**
+     * Installed Windows app: the PC only hosts the API for the Android app. The bundled UI is
+     * served to this PC's own window (loopback) only; other devices get no phone web app.
+     */
+    pcOnly?: boolean;
+  }
 ): Promise<RunningHostServer> {
   const companion = createHostCompanion(customConfig, options);
   const app = express();
@@ -69,6 +76,19 @@ export async function startHostCompanionServer(
   const candidateDistPaths = [path.resolve(currentDirPath, '../../dist'), path.resolve(currentDirPath, '../dist'), path.resolve(currentDirPath, 'dist'), path.resolve(process.cwd(), 'dist'), path.join((process as any).resourcesPath || '', 'app', 'dist')];
   const distPath = candidateDistPaths.find((p) => p && fs.existsSync(p)) || path.resolve(currentDirPath, '../../dist');
   if (fs.existsSync(distPath)) {
+    if (options?.pcOnly) {
+      app.use((req, res, next) => {
+        const ip = (req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+        if (ip === '127.0.0.1' || ip === '::1') {
+          next();
+          return;
+        }
+        res
+          .status(404)
+          .type('text/plain')
+          .send('Lazy Terminal PC host. Use the Lazy Terminal Android app to connect to this PC.');
+      });
+    }
     app.use(express.static(distPath));
     app.get('*', (_req, res) => {
       const indexPath = path.join(distPath, 'index.html');

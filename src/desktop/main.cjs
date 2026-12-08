@@ -50,8 +50,8 @@ async function startBackendAndCreateWindow() {
       runningServer = await companionServerModule.startHostCompanionServer({
         hostBind: '0.0.0.0',
         hostPort: companionPort,
-        defaultWorkspaceRoot: process.cwd(),
-      });
+        // No defaultWorkspaceRoot: the host starts in the user's home folder, not the install folder.
+      }, { pcOnly: true });
       companionPort = runningServer.port;
       console.log(`[LazyTerminal Desktop] Internal companion server started on port ${companionPort}`);
     } else {

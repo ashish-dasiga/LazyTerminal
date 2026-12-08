@@ -3,7 +3,18 @@ import os from 'os';
 import { HostConfig, loadHostConfig } from './config';
 import { createHostLogger, HostLogger } from './logger';
 import { PairingManager } from './pairingManager';
-import { TerminalSessionManager } from './terminalManager';
+import { TerminalSessionManager, findExecutableOnPath } from './terminalManager';
+import {
+  cancelAllLogins,
+  cancelLogin,
+  getAuthCapabilities,
+  getLoginState,
+  isAuthProvider,
+  loadStoredApiKeys,
+  saveApiKey,
+  startBrowserLogin,
+  submitLoginCode,
+} from './aiAuth';
 import { fsRouter } from '../server/fsRoutes';
 import { gitRouter } from '../server/gitRoutes';
 import { shreyaRouter } from '../server/shreyaRouter';
@@ -60,6 +71,7 @@ export function createHostCompanion(
   };
   const logger = createHostLogger({ silent: options?.silentLogger });
   const pairing = new PairingManager(config, logger, { nowFn: options?.nowFn });
+  loadStoredApiKeys();
   const terminal = new TerminalSessionManager(config, logger);
 
   const router = express.Router();
@@ -458,6 +470,65 @@ export function createHostCompanion(
     }
   );
 
+  // 4b. AI CLI sign-in from the phone (browser login on the PC, pasted code, or API key)
+  const AI_BINARIES: Record<string, string[]> = {
+    claude: ['claude.exe', 'claude.cmd', 'claude'],
+    codex: ['codex.cmd', 'codex.exe', 'codex'],
+    gemini: ['gemini.cmd', 'gemini.exe', 'gemini'],
+    antigravity: ['agy.exe', 'agy.cmd', 'antigravity.exe', 'agy'],
+  };
+  const authError = (res: Response, status: number, message: string) =>
+    res.status(status).json({ error: { code: 'AI_AUTH_ERROR', message, retryable: false } });
+
+  router.get('/cli/auth/:id', requireSessionAuth, (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    if (!isAuthProvider(id)) return authError(res, 404, `Unknown AI tool "${id}".`);
+    res.json({ ...getAuthCapabilities(id), login: getLoginState(id) });
+  });
+
+  router.post('/cli/auth/:id/login', requireSessionAuth, async (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    if (!isAuthProvider(id)) return authError(res, 404, `Unknown AI tool "${id}".`);
+    const exe = findExecutableOnPath(AI_BINARIES[id]);
+    if (!exe) return authError(res, 409, `${id} is not installed on this PC.`);
+    try {
+      const login = await startBrowserLogin(id, exe);
+      logger.info('Started AI CLI browser sign-in', { provider: id });
+      res.json({ ...getAuthCapabilities(id), login });
+    } catch (err) {
+      authError(res, 400, err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  router.post('/cli/auth/:id/code', requireSessionAuth, (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    if (!isAuthProvider(id)) return authError(res, 404, `Unknown AI tool "${id}".`);
+    try {
+      res.json({ ...getAuthCapabilities(id), login: submitLoginCode(id, String(req.body?.code || '')) });
+    } catch (err) {
+      authError(res, 409, err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  router.post('/cli/auth/:id/cancel', requireSessionAuth, (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    if (!isAuthProvider(id)) return authError(res, 404, `Unknown AI tool "${id}".`);
+    cancelLogin(id);
+    res.json({ ...getAuthCapabilities(id), login: getLoginState(id) });
+  });
+
+  router.post('/cli/auth/:id/api-key', requireSessionAuth, (req: Request, res: Response) => {
+    const id = String(req.params.id);
+    if (!isAuthProvider(id)) return authError(res, 404, `Unknown AI tool "${id}".`);
+    try {
+      const result = saveApiKey(id, String(req.body?.apiKey || ''));
+      logger.info('Updated stored AI API key', { provider: id, envName: result.envName, cleared: result.cleared });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      authError(res, 400, err instanceof Error ? err.message : String(err));
+    }
+  });
+
   // 5. Authenticated Workspace, Filesystem, Git, CLI, Run/Debug, and Preview Subsystems
   const workspaceRouter = createWorkspaceRouter(config, {
     persistState: !options?.silentLogger,
@@ -480,6 +551,7 @@ export function createHostCompanion(
     terminal,
     router,
     shutdown: () => {
+      cancelAllLogins();
       terminal.shutdownAll();
     },
   };

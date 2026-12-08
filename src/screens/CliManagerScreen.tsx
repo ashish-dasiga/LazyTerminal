@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useRelay } from '../context/RelayContext';
 import { AiCliTool } from '../types/relay';
+import { AiSignInPanel } from '../components/AiSignInPanel';
 import {
   Sparkles,
   Cpu,
@@ -206,6 +207,10 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
                   </div>
                 )}
               </div>
+
+              {isInstalled && !isAuthenticated && (
+                <AiSignInPanel toolId={tool.id} toolName={tool.name} onChanged={refreshCliTools} />
+              )}
 
               {/* Action Buttons */}
               <div className="pt-2 border-t border-[#22252e] flex items-center justify-between gap-2">
