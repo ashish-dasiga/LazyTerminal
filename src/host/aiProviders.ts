@@ -210,7 +210,7 @@ export function inspectProviderAuth(
       }
       return {
         authStatus: 'unauthenticated',
-        authDetail: 'Not logged in. Run "claude auth login" on Windows PC.',
+        authDetail: 'Not signed in. Use "Sign in" in CLI Tools on your phone, or run "claude auth login" on the PC.',
         launchSupported: true,
       };
     } catch {
