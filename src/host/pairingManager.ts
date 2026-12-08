@@ -114,7 +114,10 @@ export class PairingManager {
       pairingKey: this.activePairingKey,
       expiresInSeconds: remainingSeconds,
       qrPayload: `relay://pair?host=${ip}&port=${this.config.hostPort}&key=${this.activePairingKey}`,
-      connectedClients: this.activeSessions.size,
+      // Only phones that talked to the host in the last minute; old tokens from closed apps don't count.
+      connectedClients: Array.from(this.activeSessions.values()).filter(
+        (sess) => now - sess.lastSeenAt <= 60_000,
+      ).length,
     };
   }
 
