@@ -359,10 +359,18 @@ gitRouter.post('/commit', async (req: Request, res: Response): Promise<void> => 
 
     res.json(result);
   } catch (err: unknown) {
-    const error = err as Error & { stderr?: string };
+    const error = err as Error & { stderr?: string; stdout?: string };
+    const detail = `${error.stderr || ''}\n${error.stdout || ''}`.trim();
+    if (/nothing to commit|no changes added to commit/i.test(detail)) {
+      res.status(409).json({
+        error: 'NOTHING_TO_COMMIT',
+        message: 'Nothing to commit: stage or change a file first.',
+      });
+      return;
+    }
     res.status(500).json({
       error: 'GIT_COMMIT_FAILED',
-      message: error.stderr || error.message || 'Failed to create git commit.',
+      message: detail || error.message || 'Failed to create git commit.',
     });
   }
 });

@@ -155,8 +155,8 @@ class RealConnectionService implements IConnectionService {
     });
   }
 
-  async fetchActiveHostKey(): Promise<{ pairingKey: string; expiresInSeconds: number }> {
-    return apiRequest<{ pairingKey: string; expiresInSeconds: number }>('/api/v1/pairing/key', {
+  async fetchActiveHostKey(): Promise<GenerateKeyResponse> {
+    return apiRequest<GenerateKeyResponse>('/api/v1/pairing/key', {
       method: 'GET',
       skipAuth: true,
     });

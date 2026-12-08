@@ -53,7 +53,7 @@ export function MobileConnectionFlow() {
     // Validate format (expected 6 alphanumeric characters or digits, optionally hyphenated)
     const normalized = trimmed.replace(/[\s-]/g, '');
     if (normalized.length < 6) {
-      setValidationError('Pairing code must be at least 6 digits (e.g. 123-456).');
+      setValidationError('Pairing code must be 6 digits (e.g. 123-456).');
       return;
     }
 
@@ -144,6 +144,19 @@ export function MobileConnectionFlow() {
                   <div>2. Check that the Lazy Terminal Companion is open on PC.</div>
                   <div>3. Verify the Host PC IP below matches your PC screen.</div>
                 </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setValidationError(null);
+                    setConnectionError(null);
+                    setTokenInput('');
+                    document.getElementById('pairing-code-input')?.focus();
+                  }}
+                  className="mt-2 inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-red-500/15 hover:bg-red-500/25 text-red-200 text-[11px] font-medium cursor-pointer"
+                >
+                  <RefreshCw className="w-3 h-3" />
+                  Retry
+                </button>
               </div>
             </div>
           )}
@@ -205,7 +218,9 @@ export function MobileConnectionFlow() {
                   autoComplete="one-time-code"
                   value={tokenInput}
                   onChange={(e) => {
-                    setTokenInput(e.target.value);
+                    // Digits only, auto-hyphenated as 123-456 to match the PC screen
+                    const digits = e.target.value.replace(/\D/g, '').slice(0, 6);
+                    setTokenInput(digits.length > 3 ? `${digits.slice(0, 3)}-${digits.slice(3)}` : digits);
                     if (validationError) setValidationError(null);
                     if (connectionError) setConnectionError(null);
                   }}

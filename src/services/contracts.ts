@@ -46,6 +46,8 @@ export interface GenerateKeyResponse {
   pairingKey: string;
   expiresInSeconds: number;
   qrPayload: string;
+  /** Number of phones currently holding a valid session token (optional for older hosts). */
+  connectedClients?: number;
 }
 
 export interface ValidateKeyRequest {
