@@ -2,7 +2,7 @@ import express, { Request, Response, NextFunction, Router } from 'express';
 import os from 'os';
 import { HostConfig, loadHostConfig } from './config';
 import { createHostLogger, HostLogger } from './logger';
-import { PairingManager } from './pairingManager';
+import { PairingManager, PHONE_LIVE_WINDOW_MS, describeClientDevice } from './pairingManager';
 import { TerminalSessionManager, findExecutableOnPath } from './terminalManager';
 import {
   cancelAllLogins,
@@ -253,6 +253,64 @@ export function createHostCompanion(
   );
 
   // 3. Mobile Pairing & Session Handshake
+  // Full PC dashboard data (pairing code, QR payload, addresses, phone state). PC only.
+  router.get('/host/dashboard', (req: Request, res: Response) => {
+    if (!isLoopbackAddress(req.ip || req.socket?.remoteAddress)) {
+      res.status(403).json({
+        error: { code: 'LOCAL_ONLY', message: 'The host dashboard is only available on the PC itself.', retryable: false },
+      });
+      return;
+    }
+    res.status(200).json(pairing.getDashboard());
+  });
+
+  // Disconnect one phone from the PC screen.
+  router.post('/host/phones/:id/disconnect', (req: Request, res: Response) => {
+    if (!isLoopbackAddress(req.ip || req.socket?.remoteAddress)) {
+      res.status(403).json({
+        error: { code: 'LOCAL_ONLY', message: 'Only the PC itself can disconnect phones.', retryable: false },
+      });
+      return;
+    }
+    res.status(200).json({ disconnected: pairing.disconnectPhoneById(String(req.params.id)) });
+  });
+
+  // A phone scanned the QR code (or tapped Connect) and is about to pair: the PC shows "Connecting".
+  router.post('/pairing/announce', (req: Request, res: Response) => {
+    if (pairing.getServerStatus() !== 'running') {
+      res.status(503).json({
+        error: { code: 'PC_UNREACHABLE', message: 'Windows host communication service is stopped.', retryable: true },
+      });
+      return;
+    }
+    pairing.recordConnectAttempt(
+      describeClientDevice(req.headers['user-agent'], String(req.body?.deviceLabel || '')),
+    );
+    res.status(200).json({ ok: true, hostName: os.hostname(), protocolVersion: '1.1' });
+  });
+
+  // Phone heartbeat: keeps the phone marked as connected while the app is open.
+  router.post('/session/heartbeat', requireSessionAuth, (_req: Request, res: Response) => {
+    res.status(200).json({ ok: true, serverTime: Date.now(), heartbeatTimeoutMs: PHONE_LIVE_WINDOW_MS });
+  });
+
+  // Phone app was sent to the background or closed (sent with navigator.sendBeacon, so the
+  // token may come in the query string or a text body).
+  router.post('/session/away', express.text({ type: '*/*', limit: '4kb' }), (req: Request, res: Response) => {
+    let token = extractSessionToken(req);
+    if (!token && typeof req.body === 'string' && req.body.trim()) {
+      try {
+        token = String(JSON.parse(req.body).sessionToken || '');
+      } catch {
+        token = req.body.trim();
+      }
+    }
+    if (!token && req.body && typeof req.body === 'object') {
+      token = String((req.body as { sessionToken?: string }).sessionToken || '');
+    }
+    res.status(200).json({ ok: pairing.markSessionAway(token) });
+  });
+
   router.post('/pairing/validate', (req: Request, res: Response) => {
     const pairingKey = String(req.body?.pairingKey || '');
     const result = pairing.validatePairingKey({
@@ -274,6 +332,7 @@ export function createHostCompanion(
     const result = pairing.connectToHost({
       pairingKey,
       ed25519ClientPublicKey: req.body?.ed25519ClientPublicKey,
+      deviceLabel: describeClientDevice(req.headers['user-agent'], String(req.body?.deviceLabel || '')),
     });
 
     if (!result.success) {
@@ -458,8 +517,10 @@ export function createHostCompanion(
       // An open stream means the phone app is live: keep its session marked as seen (so the PC
       // window's "phones connected" count is accurate) and keep idle proxies from dropping it.
       const streamToken = extractSessionToken(req);
+      // Only a check, not a "seen": a half-open stream from a phone that lost Wi-Fi must not
+      // keep it marked as connected. The phone's own heartbeat does that.
       const heartbeat = setInterval(() => {
-        if (!pairing.validateSessionToken(streamToken)) {
+        if (!pairing.isSessionTokenKnown(streamToken)) {
           res.end();
           return;
         }
@@ -478,7 +539,7 @@ export function createHostCompanion(
     claude: ['claude.exe', 'claude.cmd', 'claude'],
     codex: ['codex.cmd', 'codex.exe', 'codex'],
     gemini: ['gemini.cmd', 'gemini.exe', 'gemini'],
-    antigravity: ['agy.exe', 'agy.cmd', 'antigravity.exe', 'agy'],
+    antigravity: ['agy.exe', 'agy.cmd', 'agy'],
   };
   const authError = (res: Response, status: number, message: string) =>
     res.status(status).json({ error: { code: 'AI_AUTH_ERROR', message, retryable: false } });

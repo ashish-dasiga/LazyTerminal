@@ -289,7 +289,8 @@ class RealTerminalService implements ITerminalService {
       {
         method: 'POST',
         body: req,
-        timeoutMs: 120_000,
+        // AI agent turns can run for several minutes on the PC (host limit: 10 minutes).
+        timeoutMs: 11 * 60_000,
         retries: 0, // Never retry non-idempotent terminal commands!
       },
     );

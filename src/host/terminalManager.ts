@@ -51,9 +51,9 @@ const KNOWN_AI_CLIS: Record<string, KnownCliMeta> = {
   },
   antigravity: {
     cliName: 'agy',
-    binaryCandidates: ['agy.exe', 'agy.cmd', 'antigravity.exe', 'agy'],
+    binaryCandidates: ['agy.exe', 'agy.cmd', 'agy'],
     toolName: 'Antigravity',
-    installCommand: 'agy --version',
+    installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex   (then run "agy" once to sign in)',
   },
   agy: {
     cliName: 'agy',
@@ -927,7 +927,11 @@ export class TerminalSessionManager {
       const providerId = state.session.type;
       const meta = KNOWN_AI_CLIS[providerId];
       const executablePath = findExecutableOnPath(meta.binaryCandidates)!;
-      const aiTimeoutMs = Math.max(this.config.commandTimeoutMs, 90_000);
+      // Agent turns (Codex editing a project, etc.) often take minutes. LAZY_TERMINAL_AI_TIMEOUT_MS overrides.
+      const aiTimeoutMs = Math.max(
+        this.config.commandTimeoutMs,
+        Number(process.env.LAZY_TERMINAL_AI_TIMEOUT_MS) || 10 * 60_000,
+      );
 
       state.session.isRunning = true;
       state.aiCancelled = false;

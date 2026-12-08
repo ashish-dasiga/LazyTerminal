@@ -119,7 +119,7 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await expect(page.getByTestId('explorer-item-sample.txt')).toBeVisible();
 
     await page.locator('nav button[title="Git"]').click();
-    await expect(page.getByText('Not a Git Repository')).toBeVisible();
+    await expect(page.getByText('Not a Git Repository').first()).toBeVisible();
 
     await page.locator('nav button[title="Preview"]').click();
     await expect(page.getByText(/Preview/i).first()).toBeVisible();
@@ -138,7 +138,8 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await expect(page.getByText(/Lazy Terminal/i).first()).toBeVisible();
 
     await page.goto(`${baseUrl}/?view=laptop`);
-    await expect(page.getByText('Relay Desktop Host — Windows')).toBeVisible();
+    await expect(page.getByTestId('pairing-qr')).toBeVisible();
+    await expect(page.getByTestId('phone-connection')).toHaveAttribute('data-state', 'disconnected');
 
     await page.goto(`${baseUrl}/?view=mobile`);
     await expect(page.getByRole('heading', { name: 'Connect to Windows PC' })).toBeVisible();

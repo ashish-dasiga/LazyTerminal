@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { describeAgentStatus } from '../utils/agentStatus';
 import { useRelay } from '../context/RelayContext';
 import { AiCliTool } from '../types/relay';
 import { AiSignInPanel } from '../components/AiSignInPanel';
@@ -207,22 +208,18 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
 
                 {/* Status Indicator */}
                 <div className="shrink-0 flex flex-col items-end gap-1">
-                  {isInstalled ? (
-                    needsAuth ? (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-amber-950/40 text-amber-300 border border-amber-800/40">
-                        Needs Auth
+                  {(() => {
+                    const st = describeAgentStatus(tool);
+                    return (
+                      <span
+                        data-testid={`agent-status-${tool.id}`}
+                        className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium ${st.badgeClass}`}
+                      >
+                        {st.kind === 'ready' && <Check className="w-3 h-3 text-emerald-400" />}
+                        {st.label}
                       </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-emerald-950/40 text-emerald-300 border border-emerald-800/40">
-                        <Check className="w-3 h-3 text-emerald-400" />
-                        {isAuthenticated ? 'Authenticated' : 'Installed'}
-                      </span>
-                    )
-                  ) : (
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-medium bg-zinc-800 text-zinc-400">
-                      Not Installed
-                    </span>
-                  )}
+                    );
+                  })()}
                 </div>
               </div>
 

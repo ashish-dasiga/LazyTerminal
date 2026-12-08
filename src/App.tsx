@@ -92,9 +92,10 @@ function AppContent() {
       {activeFrontend === 'portal' ? (
         <SimpleDownloadPortal />
       ) : (
-        <div className="flex-1 flex items-center justify-center p-0 md:p-3 overflow-hidden bg-[#07080a] min-h-0">
+        <div className={`flex-1 flex items-center justify-center overflow-hidden bg-[#07080a] min-h-0 ${activeFrontend === 'laptop' ? 'p-0' : 'p-0 md:p-3'}`}>
           {activeFrontend === 'laptop' ? (
-            <div className="w-full h-full max-w-7xl max-h-[96vh] rounded-none md:rounded-xl border border-[#272a33] shadow-2xl overflow-hidden flex flex-col bg-[#14161c]">
+            // The PC host fills its own window: no inner frame or fake window chrome.
+            <div className="w-full h-full overflow-hidden flex flex-col bg-[#14161c]">
               <LaptopApp />
             </div>
           ) : (

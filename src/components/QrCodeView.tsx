@@ -1,5 +1,5 @@
 import React, { useMemo } from 'react';
-import { generateQrMatrix } from '../utils/qrCode';
+import QRCode from 'qrcode';
 
 interface QrCodeViewProps {
   value: string;
@@ -7,9 +7,16 @@ interface QrCodeViewProps {
   fgColor?: string;
   bgColor?: string;
   className?: string;
+  /** Draws the app icon in the middle (uses high error correction so the code still scans). */
   includeIcon?: boolean;
+  /** Quiet-zone width in modules. Scanners need at least 2-4. */
+  margin?: number;
+  ariaLabel?: string;
 }
 
+/**
+ * Renders a standards-compliant QR code (via the `qrcode` library) as one SVG path.
+ */
 export function QrCodeView({
   value,
   size = 180,
@@ -17,64 +24,50 @@ export function QrCodeView({
   bgColor = '#0a0d14',
   className = '',
   includeIcon = true,
+  margin = 2,
+  ariaLabel,
 }: QrCodeViewProps) {
-  const matrix = useMemo(() => {
+  const { pathData, count } = useMemo(() => {
     try {
-      return generateQrMatrix(value);
+      const qr = QRCode.create(value || ' ', { errorCorrectionLevel: includeIcon ? 'H' : 'M' });
+      const n = qr.modules.size;
+      const total = n + margin * 2;
+      let d = '';
+      for (let y = 0; y < n; y++) {
+        for (let x = 0; x < n; x++) {
+          if (qr.modules.get(x, y)) d += `M${x + margin} ${y + margin}h1v1h-1z`;
+        }
+      }
+      return { pathData: d, count: total };
     } catch {
-      return generateQrMatrix('http://localhost:3000');
+      return { pathData: '', count: 1 };
     }
-  }, [value]);
-
-  const moduleCount = matrix.length;
-  const cellSize = size / moduleCount;
+  }, [value, includeIcon, margin]);
 
   return (
     <div
-      className={`relative inline-flex items-center justify-center p-2 rounded-xl border border-[#232838] shadow-2xl bg-[#0a0d14] ${className}`}
-      style={{ width: size + 16, height: size + 16 }}
+      className={`relative inline-flex items-center justify-center p-2 rounded-xl border border-[#232838] shadow-2xl ${className}`}
+      style={{ width: size + 16, height: size + 16, backgroundColor: bgColor }}
     >
       <svg
         width={size}
         height={size}
-        viewBox={`0 0 ${size} ${size}`}
-        className="rounded-lg"
+        viewBox={`0 0 ${count} ${count}`}
+        shapeRendering="crispEdges"
+        role="img"
+        aria-label={ariaLabel || 'QR code'}
+        data-qr-value={value}
       >
-        <rect width={size} height={size} fill={bgColor} />
-        {matrix.map((row, y) =>
-          row.map((cell, x) => {
-            if (!cell) return null;
-            // Leave a small clearing in the center if includeIcon is true
-            if (includeIcon) {
-              const mid = Math.floor(moduleCount / 2);
-              if (Math.abs(x - mid) <= 2 && Math.abs(y - mid) <= 2) {
-                return null;
-              }
-            }
-            return (
-              <rect
-                key={`${x}-${y}`}
-                x={x * cellSize}
-                y={y * cellSize}
-                width={cellSize + 0.3}
-                height={cellSize + 0.3}
-                fill={fgColor}
-              />
-            );
-          })
-        )}
+        <rect width={count} height={count} fill={bgColor} />
+        <path d={pathData} fill={fgColor} />
       </svg>
 
       {includeIcon && (
         <div
           className="absolute inset-0 m-auto rounded-lg overflow-hidden border border-[#30384a] bg-black shadow-lg flex items-center justify-center"
-          style={{ width: size * 0.22, height: size * 0.22 }}
+          style={{ width: size * 0.2, height: size * 0.2 }}
         >
-          <img
-            src="/icon.jpeg"
-            alt="Lazy Terminal"
-            className="w-full h-full object-cover"
-          />
+          <img src="/icon.jpeg" alt="" className="w-full h-full object-cover" />
         </div>
       )}
     </div>

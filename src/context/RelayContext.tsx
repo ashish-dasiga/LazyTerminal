@@ -14,6 +14,8 @@ import {
 } from '../types/relay';
 import { executeCommandOnDaemon } from '../services/mockDaemon';
 import { getBackendAdapter, getSessionToken, setSessionToken, ApiError } from '../services';
+import { apiRequest } from '../services/apiClient';
+import { getAppConfig } from '../services/config';
 import {
   GitStatusResponse,
   WorkspaceBrowseResponse,
@@ -986,6 +988,102 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       markDisconnected('Host offline');
     }
   }, [device.isOnline, activeProject.branch, activeProject.lastCommit.hash, activeProject.name, activeProject.path]);
+
+  // Phone heartbeat: tells the PC this phone is really here (so the PC only shows "Connected" while
+  // the app is open), and notices when the PC goes away (Wi-Fi lost, PC app closed or restarted).
+  useEffect(() => {
+    if (activeFrontend !== 'mobile' || connectionStep !== 'connected') return;
+    const adapter = getBackendAdapter();
+    if (adapter.isMock) return;
+
+    let cancelled = false;
+    let failures = 0;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const HEARTBEAT_MS = 5000;
+
+    const endSession = (message: string) => {
+      setSessionToken(null);
+      setConnectionStep('enter_key');
+      setConnectionError(message);
+      setDevice((prev) => ({ ...prev, isOnline: false, tunnelStatus: 'idle' }));
+    };
+
+    const beat = async () => {
+      if (cancelled) return;
+      const started = Date.now();
+      try {
+        try {
+          await apiRequest('/api/v1/session/heartbeat', { method: 'POST', body: {}, timeoutMs: 4000, retries: 0 });
+        } catch (err) {
+          // Older PC app without the heartbeat endpoint: any authenticated call works as one.
+          if (err instanceof ApiError && err.status === 404) {
+            await apiRequest('/api/v1/host/status', { timeoutMs: 4000, retries: 0 });
+          } else {
+            throw err;
+          }
+        }
+        if (cancelled) return;
+        failures = 0;
+        const ping = Math.max(1, Date.now() - started);
+        setDevice((prev) =>
+          prev.isOnline && prev.tunnelStatus === 'active' && Math.abs((prev.pingMs || 0) - ping) < 20
+            ? prev
+            : { ...prev, isOnline: true, tunnelStatus: 'active', pingMs: ping },
+        );
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof ApiError && err.status === 401) {
+          endSession(
+            'Your PC ended this session (Lazy Terminal on the PC was restarted, or the phone was disconnected there). Scan the QR code again to reconnect.',
+          );
+          return;
+        }
+        if (err instanceof ApiError && err.status === 503) {
+          endSession('Lazy Terminal on your PC was stopped. Start it again and scan the QR code to reconnect.');
+          return;
+        }
+        failures += 1;
+        if (failures >= 2) {
+          setDevice((prev) => (prev.isOnline ? { ...prev, isOnline: false, tunnelStatus: 'idle', pingMs: 0 } : prev));
+        }
+      }
+      if (!cancelled) timer = setTimeout(beat, HEARTBEAT_MS);
+    };
+
+    // App sent to the background or closed: tell the PC right away instead of waiting for the timeout.
+    const sendAway = () => {
+      const token = getSessionToken();
+      if (!token) return;
+      const url = `${getAppConfig().hostBaseUrl}/api/v1/session/away`;
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.sendBeacon === 'function') {
+          navigator.sendBeacon(url, new Blob([token], { type: 'text/plain' }));
+        } else {
+          void fetch(url, { method: 'POST', body: token, keepalive: true, headers: { 'Content-Type': 'text/plain' } });
+        }
+      } catch {
+        // best effort
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'hidden') {
+        sendAway();
+      } else {
+        if (timer) clearTimeout(timer);
+        void beat();
+      }
+    };
+
+    void beat();
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', sendAway);
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', sendAway);
+    };
+  }, [activeFrontend, connectionStep]);
 
   // Prompt reconciliation when connected and PC comes online with genuinely queued intents
   useEffect(() => {

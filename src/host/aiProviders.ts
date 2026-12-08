@@ -12,6 +12,60 @@ export interface ResolvedSpawnSpec {
   args: string[];
   resolvedViaNodeShim: boolean;
   scriptPath?: string;
+  /** Extra environment the child needs (e.g. ELECTRON_RUN_AS_NODE when Node is the app's own exe). */
+  env?: Record<string, string>;
+}
+
+/** Merges a spawn spec's extra environment into the child environment. */
+export function withSpecEnv(
+  spec: ResolvedSpawnSpec,
+  env: NodeJS.ProcessEnv = process.env,
+): NodeJS.ProcessEnv {
+  return spec.env ? { ...env, ...spec.env } : env;
+}
+
+let cachedSystemNode: string | null | undefined;
+
+/** Finds a real node.exe / node on PATH or in the default Node.js install folder. */
+function findSystemNode(): string | null {
+  if (cachedSystemNode !== undefined) return cachedSystemNode;
+  const names = process.platform === 'win32' ? ['node.exe'] : ['node'];
+  const dirs = (process.env.PATH || process.env.Path || '').split(path.delimiter).filter(Boolean);
+  if (process.platform === 'win32') {
+    for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]) {
+      if (base) dirs.push(path.join(base, 'nodejs'));
+    }
+  }
+  for (const dir of dirs) {
+    for (const name of names) {
+      const candidate = path.join(dir.replace(/^"|"$/g, ''), name);
+      try {
+        if (fs.statSync(candidate).isFile()) {
+          cachedSystemNode = candidate;
+          return candidate;
+        }
+      } catch {
+        // not here
+      }
+    }
+  }
+  cachedSystemNode = null;
+  return null;
+}
+
+/**
+ * Which Node runs an npm CLI's .js entry point. Inside the installed desktop app,
+ * process.execPath is "Lazy Terminal.exe" (Electron), not Node: running a CLI script with it
+ * starts a second copy of the app, which hits the single-instance lock and prints
+ * "Another instance is already running. Exiting redundant process." with no CLI output.
+ * Prefer the real Node on PATH, else run Electron in plain-Node mode.
+ */
+export function resolveNodeRuntime(): { command: string; env?: Record<string, string> } {
+  const isElectron = Boolean((process.versions as Record<string, string | undefined>).electron);
+  if (!isElectron) return { command: process.execPath };
+  const systemNode = findSystemNode();
+  if (systemNode) return { command: systemNode };
+  return { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: '1' } };
 }
 
 export interface ProviderAuthInspection {
@@ -63,15 +117,16 @@ export function resolveWindowsExecutableSpawn(
         const candidateScript = path.resolve(baseDir, shimMatch[1]);
         if (fs.existsSync(candidateScript) && fs.statSync(candidateScript).isFile()) {
           const localNode = path.join(baseDir, 'node.exe');
-          const nodeBinary =
+          const runtime =
             fs.existsSync(localNode) && fs.statSync(localNode).isFile()
-              ? localNode
-              : process.execPath;
+              ? { command: localNode }
+              : resolveNodeRuntime();
           return {
-            command: nodeBinary,
+            command: runtime.command,
             args: [candidateScript, ...args],
             resolvedViaNodeShim: true,
             scriptPath: candidateScript,
+            ...(runtime.env ? { env: runtime.env } : {}),
           };
         }
       }
@@ -156,11 +211,11 @@ function probeCommandOutput(
     stdio: ['ignore', 'pipe', 'pipe'],
     timeout: timeoutMs,
     windowsHide: true,
-    env: {
+    env: withSpecEnv(spec, {
       ...process.env,
       NO_COLOR: '1',
       FORCE_COLOR: '0',
-    },
+    }),
   });
   return {
     status: res.status,
@@ -243,22 +298,22 @@ export function inspectProviderAuth(
     const accountsPath = path.join(geminiDir, 'google_accounts.json');
 
     try {
-      if (fs.existsSync(oauthCredsPath) && fs.statSync(oauthCredsPath).size > 10) {
+      const hasGoogleLogin =
+        (fs.existsSync(oauthCredsPath) && fs.statSync(oauthCredsPath).size > 10) ||
+        (fs.existsSync(accountsPath) &&
+          (() => {
+            const raw = JSON.parse(fs.readFileSync(accountsPath, 'utf8'));
+            return Boolean(raw && (raw.active || (Array.isArray(raw.accounts) && raw.accounts.length > 0)));
+          })());
+      if (hasGoogleLogin) {
+        // Since 18 June 2026 Google no longer serves Gemini CLI for free personal Google accounts
+        // (only Code Assist Standard/Enterprise licences), so a Google login alone may not work.
         return {
-          authStatus: 'authenticated',
-          authDetail: 'Google OAuth credentials present',
+          authStatus: 'unknown',
+          authDetail:
+            'Signed in with Google. Free personal accounts lost Gemini CLI access on 18 June 2026; if prompts fail, add a free AI Studio API key or use Antigravity instead.',
           launchSupported: true,
         };
-      }
-      if (fs.existsSync(accountsPath)) {
-        const raw = JSON.parse(fs.readFileSync(accountsPath, 'utf8'));
-        if (raw && (raw.active || (Array.isArray(raw.accounts) && raw.accounts.length > 0))) {
-          return {
-            authStatus: 'authenticated',
-            authDetail: 'Google account signed in (~/.gemini)',
-            launchSupported: true,
-          };
-        }
       }
     } catch {
       // Ignore malformed local metadata
@@ -272,10 +327,10 @@ export function inspectProviderAuth(
   }
 
   if (normalized === 'codex') {
-    if (process.env.OPENAI_API_KEY) {
+    if (process.env.OPENAI_API_KEY || process.env.CODEX_API_KEY) {
       return {
         authStatus: 'authenticated',
-        authDetail: 'OPENAI_API_KEY configured',
+        authDetail: 'API key configured (optional, billed by OpenAI)',
         launchSupported: true,
       };
     }
@@ -305,7 +360,7 @@ export function inspectProviderAuth(
 
     return {
       authStatus: 'unauthenticated',
-      authDetail: 'Run "codex login" on Windows PC or set OPENAI_API_KEY',
+      authDetail: 'Not signed in. Use "Sign in" for Codex in CLI Tools on your phone, or run "codex login" on the PC.',
       launchSupported: true,
     };
   }
@@ -314,7 +369,7 @@ export function inspectProviderAuth(
     return {
       authStatus: 'unknown',
       authDetail:
-        'Antigravity CLI detected; autonomous IDE daemon bridge is unsupported (print mode only)',
+        'Antigravity CLI found. Its Google sign-in can only be checked by running it: if a prompt says "authentication required", run "agy" once on the PC and sign in.',
       launchSupported: true,
     };
   }
@@ -412,7 +467,7 @@ async function runDirectArgsTurn(
   args: string[],
 ): Promise<ExecuteAiProviderTurnResult> {
   const spec = resolveWindowsExecutableSpawn(opts.executablePath, args);
-  const env = buildSafeChildEnv(opts.augmentedPath, opts.envOverrides);
+  const env = withSpecEnv(spec, buildSafeChildEnv(opts.augmentedPath, opts.envOverrides));
 
   return new Promise<ExecuteAiProviderTurnResult>((resolve) => {
     const child = spawn(spec.command, spec.args, {
@@ -499,7 +554,7 @@ async function runClaudePromptTurn(
     ...(opts.providerSessionId ? ['--resume', opts.providerSessionId] : []),
   ];
   const spec = resolveWindowsExecutableSpawn(opts.executablePath, cliArgs);
-  const env = buildSafeChildEnv(opts.augmentedPath, opts.envOverrides);
+  const env = withSpecEnv(spec, buildSafeChildEnv(opts.augmentedPath, opts.envOverrides));
 
   return new Promise<ExecuteAiProviderTurnResult>((resolve) => {
     const child = spawn(spec.command, spec.args, {
@@ -647,7 +702,7 @@ function runGeminiSingleAttempt(
   ];
 
   const spec = resolveWindowsExecutableSpawn(opts.executablePath, cliArgs);
-  const env = buildSafeChildEnv(opts.augmentedPath, opts.envOverrides);
+  const env = withSpecEnv(spec, buildSafeChildEnv(opts.augmentedPath, opts.envOverrides));
 
   return new Promise<GeminiAttemptOutcome>((resolve) => {
     const child = spawn(spec.command, spec.args, {
@@ -861,18 +916,27 @@ async function runGeminiPromptTurn(
   };
 }
 
-async function runCodexPromptTurn(
+interface JsonLinesTurnHandlers {
+  label: string;
+  /** Called for every JSON object on stdout. */
+  onEvent: (evt: any) => void;
+  /** stderr lines worth showing only if the turn fails. */
+  keepStderr?: (line: string) => boolean;
+}
+
+/**
+ * Runs one non-interactive CLI turn whose stdout is JSON Lines, streaming events as they arrive.
+ * Non-JSON stdout lines are shown as plain output so nothing the CLI prints is lost.
+ */
+function runJsonLinesTurn(
   opts: ExecuteAiProviderTurnOptions,
-  prompt: string,
-): Promise<ExecuteAiProviderTurnResult> {
-  const cliArgs = opts.providerSessionId
-    ? ['exec', 'resume', opts.providerSessionId, '--skip-git-repo-check', prompt]
-    : ['exec', '--skip-git-repo-check', prompt];
-
+  cliArgs: string[],
+  handlers: JsonLinesTurnHandlers,
+): Promise<{ exitCode: number; stderrTail: string[] }> {
   const spec = resolveWindowsExecutableSpawn(opts.executablePath, cliArgs);
-  const env = buildSafeChildEnv(opts.augmentedPath, opts.envOverrides);
+  const env = withSpecEnv(spec, buildSafeChildEnv(opts.augmentedPath, opts.envOverrides));
 
-  return new Promise<ExecuteAiProviderTurnResult>((resolve) => {
+  return new Promise((resolve) => {
     const child = spawn(spec.command, spec.args, {
       cwd: opts.workingDir,
       env,
@@ -883,79 +947,235 @@ async function runCodexPromptTurn(
 
     let outRem = '';
     let errRem = '';
-    let capturedSessionId: string | undefined;
     let timedOut = false;
-    const stderrErrors: string[] = [];
+    const stderrTail: string[] = [];
 
     const timer = setTimeout(() => {
       timedOut = true;
-      opts.onLine('error', `[Codex CLI timed out after ${opts.timeoutMs}ms]`);
+      opts.onLine('error', `[${handlers.label} timed out after ${Math.round(opts.timeoutMs / 1000)}s]`);
       killTree(child.pid);
     }, opts.timeoutMs);
 
+    const handleStdoutLine = (raw: string) => {
+      const trimmed = raw.trim();
+      if (!trimmed) return;
+      if (trimmed.startsWith('{')) {
+        try {
+          handlers.onEvent(JSON.parse(trimmed));
+          return;
+        } catch {
+          // fall through: print as text
+        }
+      }
+      opts.onLine('output', redactSecrets(raw.replace(/\s+$/, '')));
+    };
+    const handleStderrLine = (raw: string) => {
+      const t = raw.trim();
+      if (!t || /256-color support not detected|Ripgrep is not available/i.test(t)) return;
+      if (!handlers.keepStderr || handlers.keepStderr(t)) {
+        stderrTail.push(redactSecrets(t));
+        if (stderrTail.length > 12) stderrTail.shift();
+      }
+    };
+
     child.stdout.setEncoding('utf8');
     child.stderr.setEncoding('utf8');
-
     child.stdout.on('data', (chunk: string) => {
       outRem += chunk;
       const parts = outRem.split(/\r?\n/);
       outRem = parts.pop() ?? '';
-      for (const line of parts) {
-        if (line.trim().length > 0) {
-          opts.onLine('output', redactSecrets(line));
-        }
-      }
+      parts.forEach(handleStdoutLine);
     });
-
     child.stderr.on('data', (chunk: string) => {
       errRem += chunk;
       const parts = errRem.split(/\r?\n/);
       errRem = parts.pop() ?? '';
-      for (const line of parts) {
-        const sidMatch = line.match(/^session id:\s*([0-9a-fA-F-]{8,})/i);
-        if (sidMatch) {
-          capturedSessionId = sidMatch[1];
-          continue;
-        }
-        if (/error|unauthorized|forbidden|failed to authenticate/i.test(line) && !/failed to load skill/i.test(line)) {
-          stderrErrors.push(line.trim());
-        }
-      }
+      parts.forEach(handleStderrLine);
     });
 
     child.on('error', (err) => {
       clearTimeout(timer);
-      opts.onLine('error', redactSecrets(err.message));
-      resolve({ exitCode: 1, nextProviderSessionId: opts.providerSessionId });
+      opts.onLine('error', `[${handlers.label}] could not start: ${redactSecrets(err.message)}`);
+      resolve({ exitCode: 1, stderrTail });
     });
 
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (outRem.trim()) opts.onLine('output', redactSecrets(outRem));
-      const exitCode = timedOut ? 124 : code ?? 1;
-      if (exitCode !== 0 && stderrErrors.length > 0) {
-        emitMultiline(opts.onLine, 'error', stderrErrors.join('\n'));
-      }
-      resolve({
-        exitCode,
-        nextProviderSessionId:
-          exitCode === 0
-            ? capturedSessionId || opts.providerSessionId
-            : opts.providerSessionId,
-      });
+      if (outRem.trim()) handleStdoutLine(outRem);
+      if (errRem.trim()) handleStderrLine(errRem);
+      resolve({ exitCode: timedOut ? 124 : code ?? 1, stderrTail });
     });
   });
 }
 
+/**
+ * Codex CLI turn: `codex exec --json`, resumed with `codex exec ... resume <thread id>` so each
+ * prompt continues the same Codex conversation. Uses the CLI's own saved sign-in (ChatGPT account
+ * or whatever the user set up with `codex login`); Lazy Terminal never adds an API key.
+ */
+async function runCodexPromptTurn(
+  opts: ExecuteAiProviderTurnOptions,
+  prompt: string,
+): Promise<ExecuteAiProviderTurnResult> {
+  // Without a writable sandbox, `codex exec` is read-only and every file edit is refused.
+  // workspace-write keeps Codex inside the working folder. Override with LAZY_TERMINAL_CODEX_SANDBOX
+  // (read-only | workspace-write | danger-full-access).
+  const sandbox = process.env.LAZY_TERMINAL_CODEX_SANDBOX || 'workspace-write';
+  const common = ['exec', '--json', '--skip-git-repo-check', '--sandbox', sandbox];
+  const cliArgs = opts.providerSessionId
+    ? [...common, 'resume', '--', opts.providerSessionId, prompt]
+    : [...common, '--', prompt];
+
+  let threadId: string | undefined;
+  let sawFailure = false;
+  let sawAnswer = false;
+
+  const res = await runJsonLinesTurn(opts, cliArgs, {
+    label: 'Codex CLI',
+    onEvent: (evt) => {
+      const type = String(evt?.type || '');
+      if (type === 'thread.started' && typeof evt.thread_id === 'string') {
+        threadId = evt.thread_id;
+        return;
+      }
+      if (type === 'turn.failed' || type === 'error') {
+        sawFailure = true;
+        const msg = evt?.error?.message || evt?.message || 'Codex reported an error.';
+        emitMultiline(opts.onLine, 'error', String(msg));
+        return;
+      }
+      if (type !== 'item.started' && type !== 'item.completed') return;
+      const item = evt.item || {};
+      const itemType = String(item.type || item.item_type || '');
+      if (type === 'item.started') {
+        if (itemType === 'command_execution' && item.command) {
+          opts.onLine('system', `[Codex runs] ${redactSecrets(String(item.command))}`);
+        }
+        return;
+      }
+      switch (itemType) {
+        case 'agent_message':
+        case 'assistant_message':
+          if (typeof item.text === 'string' && item.text.trim()) {
+            sawAnswer = true;
+            emitMultiline(opts.onLine, 'output', item.text);
+          }
+          break;
+        case 'command_execution': {
+          const code = typeof item.exit_code === 'number' ? item.exit_code : undefined;
+          if (code !== undefined && code !== 0) {
+            opts.onLine('system', `[Codex command exited with ${code}]`);
+          }
+          break;
+        }
+        case 'file_change':
+          for (const change of Array.isArray(item.changes) ? item.changes : []) {
+            if (change?.path) opts.onLine('system', `[Codex ${change.kind || 'edited'}] ${change.path}`);
+          }
+          break;
+        case 'mcp_tool_call':
+          opts.onLine('system', `[Codex tool] ${item.server || ''} ${item.tool || ''}`.trim());
+          break;
+        case 'web_search':
+          if (item.query) opts.onLine('system', `[Codex searched] ${item.query}`);
+          break;
+        case 'error':
+          if (item.message) {
+            sawFailure = true;
+            emitMultiline(opts.onLine, 'error', String(item.message));
+          }
+          break;
+        default:
+          break;
+      }
+    },
+    keepStderr: (line) => !/failed to load skill/i.test(line),
+  });
+
+  if (res.exitCode !== 0 && !sawFailure && res.stderrTail.length > 0) {
+    emitMultiline(opts.onLine, 'error', explainCodexFailure(res.stderrTail.slice(-6).join('\n')));
+  } else if (res.exitCode === 0 && !sawAnswer && !sawFailure) {
+    opts.onLine('system', '[Codex finished without a text answer]');
+  }
+  const ok = res.exitCode === 0 && !sawFailure;
+  return {
+    exitCode: ok ? 0 : res.exitCode || 1,
+    nextProviderSessionId: ok ? threadId || opts.providerSessionId : opts.providerSessionId,
+  };
+}
+
+function explainCodexFailure(stderr: string): string {
+  if (/not logged in|login|401|unauthorized/i.test(stderr)) {
+    return `${stderr}\nCodex is not signed in on this PC. Use "Sign in" for Codex in CLI Tools on your phone, or run "codex login" on the PC.`;
+  }
+  if (/unexpected argument|unrecognized|--json/i.test(stderr)) {
+    return `${stderr}\nThis Codex CLI is too old for Lazy Terminal. Update it on the PC with: npm install -g @openai/codex@latest`;
+  }
+  return stderr;
+}
+
+/**
+ * Antigravity CLI (`agy`) turn in headless print mode with JSON output; follow-up prompts resume
+ * the same conversation by id. Uses the Google account signed in to `agy` on the PC.
+ */
 async function runAntigravityPromptTurn(
   opts: ExecuteAiProviderTurnOptions,
   prompt: string,
 ): Promise<ExecuteAiProviderTurnResult> {
-  const cliArgs = [...(opts.providerSessionId ? ['-c'] : []), '-p', prompt];
-  const res = await runDirectArgsTurn(opts, cliArgs);
+  const resumeArgs =
+    opts.providerSessionId && opts.providerSessionId !== 'continue'
+      ? ['--conversation', opts.providerSessionId]
+      : opts.providerSessionId
+      ? ['--continue']
+      : [];
+  // The prompt goes last: --print takes the next argument as its value.
+  const cliArgs = ['--output-format', 'json', ...resumeArgs, '-p', prompt];
+
+  let conversationId: string | undefined;
+  let sawFailure = false;
+  let sawAnswer = false;
+  const res = await runJsonLinesTurn(opts, cliArgs, {
+    label: 'Antigravity CLI',
+    onEvent: (evt) => {
+      if (typeof evt?.conversation_id === 'string') conversationId = evt.conversation_id;
+      const err = evt?.error?.message || (typeof evt?.error === 'string' ? evt.error : '');
+      if (err || evt?.status === 'error') {
+        sawFailure = true;
+        emitMultiline(opts.onLine, 'error', String(err || 'Antigravity returned an error.'));
+      }
+      const text = typeof evt?.response === 'string' ? evt.response : typeof evt?.result === 'string' ? evt.result : '';
+      if (text.trim()) {
+        sawAnswer = true;
+        emitMultiline(opts.onLine, 'output', text);
+      }
+    },
+  });
+
+  // Older agy builds have no --output-format: run again in plain text mode.
+  if (res.exitCode !== 0 && !sawAnswer && res.stderrTail.some((l) => /output-format|unknown (flag|option)/i.test(l))) {
+    const plain = await runDirectArgsTurn(opts, [...(opts.providerSessionId ? ['--continue'] : []), '-p', prompt]);
+    return {
+      exitCode: plain.exitCode,
+      nextProviderSessionId: plain.exitCode === 0 ? 'continue' : opts.providerSessionId,
+    };
+  }
+
+  if (res.exitCode !== 0 && !sawFailure && res.stderrTail.length > 0) {
+    const tail = res.stderrTail.slice(-6).join('\n');
+    emitMultiline(
+      opts.onLine,
+      'error',
+      /auth|sign.?in|login/i.test(tail)
+        ? `${tail}\nAntigravity is not signed in on this PC. Open a terminal on the PC, run "agy" once and sign in with your Google account.`
+        : tail,
+    );
+  } else if (res.exitCode === 0 && !sawAnswer && !sawFailure) {
+    opts.onLine('system', '[Antigravity finished without a text answer]');
+  }
+  const ok = res.exitCode === 0 && !sawFailure;
   return {
-    exitCode: res.exitCode,
-    nextProviderSessionId: res.exitCode === 0 ? 'continue' : opts.providerSessionId,
+    exitCode: ok ? 0 : res.exitCode || 1,
+    nextProviderSessionId: ok ? conversationId || 'continue' : opts.providerSessionId,
   };
 }
 
