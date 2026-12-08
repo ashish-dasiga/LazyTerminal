@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
-import { ExternalLink, Github, Loader2, LogOut, Plus } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Download, ExternalLink, FolderOpen, Github, Loader2, LogIn, LogOut, Plus, RefreshCw } from 'lucide-react';
 import { apiRequest } from '../services/apiClient';
+import { useRelay } from '../context/RelayContext';
 
 interface GithubUser {
   login: string;
@@ -20,10 +21,22 @@ interface CreatedRepo {
   cloneUrl: string;
   private: boolean;
   pushed?: { branch: string; output: string } | null;
+  clonedTo?: string | null;
+}
+
+interface RepoSummary {
+  fullName: string;
+  name: string;
+  private: boolean;
+  description: string | null;
+  htmlUrl: string;
 }
 
 const TOKEN_URL =
   'https://github.com/settings/tokens/new?scopes=repo&description=Lazy%20Terminal';
+
+/** Set after the person disconnects, so the panel doesn't quietly sign back in. */
+const NO_AUTO_SIGNIN = 'lazyTerminal.github.noAutoSignin';
 
 interface GithubPanelProps {
   /** Folder on the PC that "push this folder" uses. */
@@ -33,8 +46,8 @@ interface GithubPanelProps {
 }
 
 /**
- * Connect a GitHub account with a personal access token (GitHub's REST API is free) and create
- * repositories from the phone, optionally pushing the open folder to the new repository.
+ * Connect GitHub with the sign-in already on the PC (or a pasted token), then create, clone and
+ * open repositories from the phone. GitHub's REST API and git are free.
  */
 export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelProps) {
   const [status, setStatus] = useState<GithubStatus | null>(null);
@@ -44,8 +57,16 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
   const [repoName, setRepoName] = useState('');
   const [description, setDescription] = useState('');
   const [isPrivate, setIsPrivate] = useState(true);
-  const [pushFolder, setPushFolder] = useState(Boolean(projectPath));
+  const [pushFolder, setPushFolder] = useState(false);
   const [created, setCreated] = useState<CreatedRepo | null>(null);
+  const [cloneNew, setCloneNew] = useState(true);
+  const [repos, setRepos] = useState<RepoSummary[] | null>(null);
+  const [repoFilter, setRepoFilter] = useState('');
+  const [cloneRef, setCloneRef] = useState('');
+  const [cloning, setCloning] = useState<string | null>(null);
+  const [cloned, setCloned] = useState<{ path: string; fullName: string } | null>(null);
+  const [signinNote, setSigninNote] = useState<string | null>(null);
+  const { selectWorkspacePath } = useRelay();
 
   const refresh = useCallback(async () => {
     try {
@@ -56,8 +77,53 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
   }, []);
 
   useEffect(() => {
-    refresh();
+    (async () => {
+      await refresh();
+    })();
   }, [refresh]);
+
+  // If the PC is already signed in to GitHub (GitHub CLI or Git Credential Manager), connect quietly.
+  useEffect(() => {
+    if (!status || status.connected || status.error) return;
+    if (localStorage.getItem(NO_AUTO_SIGNIN) === '1') return;
+    let cancelled = false;
+    apiRequest<GithubStatus & { source?: string }>('/api/v1/github/signin', {
+      method: 'POST',
+      body: { interactive: false },
+      retries: 0,
+      timeoutMs: 30_000,
+    })
+      .then((res) => {
+        if (cancelled) return;
+        setStatus(res);
+        if (res.source) setSigninNote(`Signed in with the GitHub login already on your PC (${res.source}).`);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+    // only try once after the first status load
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [status === null]);
+
+  const loadRepos = useCallback(async () => {
+    try {
+      const res = await apiRequest<{ repos: RepoSummary[] }>('/api/v1/github/repos', { retries: 0, timeoutMs: 30_000 });
+      setRepos(res.repos);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  }, []);
+
+  useEffect(() => {
+    if (status?.connected) loadRepos();
+    else setRepos(null);
+  }, [status?.connected, loadRepos]);
+
+  const filteredRepos = useMemo(() => {
+    const q = repoFilter.trim().toLowerCase();
+    return (repos || []).filter((r) => !q || r.fullName.toLowerCase().includes(q)).slice(0, 30);
+  }, [repos, repoFilter]);
 
   useEffect(() => {
     if (projectName && !repoName) {
@@ -88,12 +154,60 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
       });
       setToken('');
       setStatus(res);
+      localStorage.removeItem(NO_AUTO_SIGNIN);
+    });
+
+  const signInOnPc = () =>
+    run(async () => {
+      setSigninNote('Finish signing in to GitHub in the window that opened on your PC…');
+      try {
+        const res = await apiRequest<GithubStatus & { source?: string }>('/api/v1/github/signin', {
+          method: 'POST',
+          body: { interactive: true },
+          retries: 0,
+          timeoutMs: 6 * 60_000,
+        });
+        setStatus(res);
+        localStorage.removeItem(NO_AUTO_SIGNIN);
+        setSigninNote(res.source ? `Signed in through ${res.source} on your PC.` : null);
+      } catch (err) {
+        setSigninNote(null);
+        throw err;
+      }
+    });
+
+  const cloneRepo = async (repo: string) => {
+    setCloning(repo);
+    setError(null);
+    setCloned(null);
+    try {
+      const res = await apiRequest<{ path: string; fullName: string }>('/api/v1/github/clone', {
+        method: 'POST',
+        body: { repo },
+        retries: 0,
+        timeoutMs: 16 * 60_000,
+      });
+      setCloned(res);
+      setCloneRef('');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setCloning(null);
+    }
+  };
+
+  const openFolder = (folder: string) =>
+    run(async () => {
+      await selectWorkspacePath(folder);
     });
 
   const disconnect = () =>
     run(async () => {
       setStatus(await apiRequest<GithubStatus>('/api/v1/github/token', { method: 'DELETE', retries: 0 }));
+      localStorage.setItem(NO_AUTO_SIGNIN, '1');
       setCreated(null);
+      setCloned(null);
+      setSigninNote(null);
     });
 
   const createRepo = () =>
@@ -105,12 +219,14 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
           description,
           private: isPrivate,
           pushFromPath: pushFolder && projectPath ? projectPath : undefined,
+          clone: !(pushFolder && projectPath) && cloneNew,
         },
         retries: 0,
         timeoutMs: 150_000,
       });
       setCreated(repo);
       if (repo.pushed) onPushed?.();
+      loadRepos();
     });
 
   const input =
@@ -160,38 +276,143 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
       {status && !status.connected && (
         <div className="space-y-2">
           <p className="text-[11px] text-zinc-400">
-            Create a token on GitHub with the <span className="font-mono">repo</span> scope, then paste it here. It is
-            saved only on your PC and lets the Git tab and new terminals push to GitHub.
+            Use the GitHub account you already sign in with on your PC. Nothing to pay and no key to copy: the sign-in
+            stays on your PC and lets the Git tab and new terminals push, create and clone.
           </p>
-          <a
-            href={TOKEN_URL}
-            target="_blank"
-            rel="noreferrer"
-            className="inline-flex items-center gap-1 text-[11px] text-blue-300 hover:underline"
+          <button
+            type="button"
+            onClick={signInOnPc}
+            disabled={busy}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-md text-xs text-white cursor-pointer"
+            data-testid="github-signin-pc"
           >
-            Create a GitHub token <ExternalLink className="w-3 h-3" />
-          </a>
+            {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
+            Sign in with GitHub on this PC
+          </button>
           {status.error && <p className="text-[11px] text-amber-300">{status.error}</p>}
+          <details className="text-[11px] text-zinc-400">
+            <summary className="cursor-pointer select-none">Or paste a token instead</summary>
+            <div className="mt-2 space-y-2">
+              <a
+                href={TOKEN_URL}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-blue-300 hover:underline"
+              >
+                Create a free GitHub token (repo scope) <ExternalLink className="w-3 h-3" />
+              </a>
+              <div className="flex gap-2">
+                <input
+                  type="password"
+                  value={token}
+                  onChange={(e) => setToken(e.target.value)}
+                  placeholder="ghp_… or github_pat_…"
+                  autoComplete="off"
+                  className={input}
+                  data-testid="github-token-input"
+                />
+                <button
+                  type="button"
+                  onClick={connect}
+                  disabled={busy || token.trim().length < 20}
+                  className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-md text-xs text-white cursor-pointer whitespace-nowrap"
+                  data-testid="github-connect"
+                >
+                  {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Connect'}
+                </button>
+              </div>
+            </div>
+          </details>
+        </div>
+      )}
+
+      {signinNote && (
+        <p className="text-[11px] text-zinc-400" data-testid="github-signin-note">
+          {signinNote}
+        </p>
+      )}
+
+      {status?.connected && (
+        <div className="space-y-2" data-testid="github-clone">
+          <div className="flex items-center justify-between">
+            <p className="text-[11px] font-medium text-zinc-300">Clone a repository to this PC</p>
+            <button
+              type="button"
+              onClick={() => loadRepos()}
+              title="Reload your repositories"
+              className="p-1 rounded hover:bg-[#232731] text-zinc-400 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" />
+            </button>
+          </div>
           <div className="flex gap-2">
             <input
-              type="password"
-              value={token}
-              onChange={(e) => setToken(e.target.value)}
-              placeholder="ghp_… or github_pat_…"
-              autoComplete="off"
+              value={cloneRef}
+              onChange={(e) => setCloneRef(e.target.value)}
+              placeholder="owner/name or GitHub URL"
               className={input}
-              data-testid="github-token-input"
+              data-testid="github-clone-ref"
             />
             <button
               type="button"
-              onClick={connect}
-              disabled={busy || token.trim().length < 20}
+              onClick={() => cloneRepo(cloneRef)}
+              disabled={Boolean(cloning) || !cloneRef.trim()}
               className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-md text-xs text-white cursor-pointer whitespace-nowrap"
-              data-testid="github-connect"
+              data-testid="github-clone-ref-go"
             >
-              {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Connect'}
+              {cloning === cloneRef ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : 'Clone'}
             </button>
           </div>
+          {repos && repos.length > 0 && (
+            <>
+              <input
+                value={repoFilter}
+                onChange={(e) => setRepoFilter(e.target.value)}
+                placeholder={`Search your ${repos.length} repositories`}
+                className={input}
+                data-testid="github-repo-filter"
+              />
+              <ul className="max-h-56 overflow-y-auto divide-y divide-[#252831] border border-[#252831] rounded-md" data-testid="github-repo-list">
+                {filteredRepos.map((r) => (
+                  <li key={r.fullName} className="flex items-center gap-2 px-2 py-1.5">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-mono text-zinc-200 truncate">
+                        {r.fullName}
+                        {r.private && <span className="ml-1 text-[9px] text-zinc-500">private</span>}
+                      </p>
+                      {r.description && <p className="text-[10px] text-zinc-500 truncate">{r.description}</p>}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => cloneRepo(r.fullName)}
+                      disabled={Boolean(cloning)}
+                      className="inline-flex items-center gap-1 px-2 py-1 bg-[#232731] hover:bg-[#2b303b] disabled:opacity-40 rounded text-[11px] text-zinc-200 cursor-pointer"
+                      data-testid={`github-clone-${r.name}`}
+                    >
+                      {cloning === r.fullName ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
+                      Clone
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </>
+          )}
+          {repos && repos.length === 0 && <p className="text-[11px] text-zinc-500">No repositories on this account yet.</p>}
+          {cloned && (
+            <div className="p-2 rounded-md bg-emerald-500/10 border border-emerald-500/30 space-y-1" data-testid="github-cloned">
+              <p className="text-[11px] text-emerald-300">
+                Cloned {cloned.fullName} to <span className="font-mono break-all">{cloned.path}</span>
+              </p>
+              <button
+                type="button"
+                onClick={() => openFolder(cloned.path)}
+                className="inline-flex items-center gap-1 text-[11px] text-blue-300 hover:underline cursor-pointer"
+                data-testid="github-open-cloned"
+              >
+                <FolderOpen className="w-3 h-3" /> Open this folder
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -228,6 +449,17 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
               </span>
             </label>
           )}
+          {!(pushFolder && projectPath) && (
+            <label className="flex items-center gap-2 text-[11px] text-zinc-300">
+              <input
+                type="checkbox"
+                checked={cloneNew}
+                onChange={(e) => setCloneNew(e.target.checked)}
+                data-testid="github-clone-new"
+              />
+              Clone it to this PC
+            </label>
+          )}
           <button
             type="button"
             onClick={createRepo}
@@ -254,8 +486,20 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
           <p className="text-[11px] text-zinc-400">
             {created.pushed
               ? `Pushed branch ${created.pushed.branch}. origin now points to GitHub.`
-              : `Clone it from the terminal: git clone ${created.cloneUrl}`}
+              : created.clonedTo
+                ? `Cloned to ${created.clonedTo}`
+                : `Clone it from the terminal: git clone ${created.cloneUrl}`}
           </p>
+          {created.clonedTo && (
+            <button
+              type="button"
+              onClick={() => openFolder(created.clonedTo as string)}
+              className="inline-flex items-center gap-1 text-[11px] text-blue-300 hover:underline cursor-pointer"
+              data-testid="github-open-created"
+            >
+              <FolderOpen className="w-3 h-3" /> Open this folder
+            </button>
+          )}
         </div>
       )}
 

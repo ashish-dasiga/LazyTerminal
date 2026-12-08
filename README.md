@@ -76,6 +76,14 @@ Pairing codes expire after 5 minutes and work once: after a phone pairs, the PC 
 
 Each agent session is its own process and its own conversation; switching agents never sends a prompt to another one. Only the Antigravity CLI counts as Antigravity: having the Antigravity IDE installed is not enough. Settings: `LAZY_TERMINAL_AI_TIMEOUT_MS` (default 10 minutes per prompt), `LAZY_TERMINAL_CODEX_SANDBOX` (`read-only`, `workspace-write`, `danger-full-access`), `LAZY_TERMINAL_HOST_IP` (force the address in the QR code).
 
+**Free Gemini key, step by step:** open [aistudio.google.com/apikey](https://aistudio.google.com/apikey), sign in with your Google account, tap **Create API key**, and paste it in the phone app under Gemini CLI. Lazy Terminal checks the key with Google, picks a free Flash model, and saves both in `%APPDATA%\LazyTerminal\.env` on the PC (`GEMINI_API_KEY=…`, `GEMINI_MODEL=…`). That file is never in a repository; you can edit it by hand. It stays free as long as you **don't add a billing account** to the key's Google Cloud project.
+
+### GitHub (free)
+In the phone app's **Git** tab, the GitHub card connects with the GitHub login already on your PC: the GitHub CLI (`gh auth login`) or Git Credential Manager, which comes with Git for Windows. If neither is signed in yet, tap **Sign in with GitHub on this PC** and finish GitHub's sign-in window on the PC. Pasting a personal access token still works as a fallback. Once connected you can:
+- see your repositories and **Clone** any of them with one tap (into `<home>\GitHub\<name>`), then open the folder;
+- clone by `owner/name` or URL;
+- **Create a repository** and clone it to the PC in one tap, or push the open folder to it.
+
 ---
 
 ## Developer Quick Start

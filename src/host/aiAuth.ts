@@ -83,7 +83,12 @@ function keysFile(): string {
   return path.join(dataDir(), 'ai-keys.json');
 }
 
-function readStoredKeys(): Record<string, string> {
+/** Keys live in a .env file in the user's app-data folder on the PC (never in a repository). */
+export function aiEnvFile(): string {
+  return path.join(dataDir(), '.env');
+}
+
+function readLegacyKeys(): Record<string, string> {
   try {
     const parsed = JSON.parse(fs.readFileSync(keysFile(), 'utf8'));
     return parsed && typeof parsed === 'object' ? parsed : {};
@@ -92,18 +97,133 @@ function readStoredKeys(): Record<string, string> {
   }
 }
 
+/** Minimal .env parser: KEY=value lines, optional quotes, # comments. */
+export function parseEnvText(text: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const raw of text.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#')) continue;
+    const m = line.match(/^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/);
+    if (!m) continue;
+    let value = m[2].trim();
+    if ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'"))) {
+      value = value.slice(1, -1);
+    } else {
+      value = value.replace(/\s+#.*$/, '');
+    }
+    out[m[1]] = value;
+  }
+  return out;
+}
+
+function readEnvFile(): Record<string, string> {
+  try {
+    return parseEnvText(fs.readFileSync(aiEnvFile(), 'utf8'));
+  } catch {
+    return {};
+  }
+}
+
+function readStoredKeys(): Record<string, string> {
+  return { ...readLegacyKeys(), ...readEnvFile() };
+}
+
+/** Variables Lazy Terminal reads from its .env file. */
+const STORED_ENV_NAMES = [
+  ...(Object.values(API_KEY_ENV).filter(Boolean) as string[]),
+  'GEMINI_MODEL',
+];
+
 /** Export stored keys into this process's environment (does not override keys already set). */
 export function loadStoredApiKeys(): void {
   const stored = readStoredKeys();
-  for (const envName of Object.values(API_KEY_ENV)) {
-    if (envName && stored[envName] && !process.env[envName]) {
+  for (const envName of STORED_ENV_NAMES) {
+    if (stored[envName] && !process.env[envName]) {
       process.env[envName] = stored[envName];
     }
   }
 }
 
-/** Save (or clear, with an empty key) the API key for a provider. */
-export function saveApiKey(provider: AuthProviderId, key: string): { envName: string; cleared: boolean } {
+/** Sets or removes KEY=value lines in the .env file, keeping every other line. */
+function writeEnvValues(values: Record<string, string | null>): void {
+  let lines: string[] = [];
+  try {
+    lines = fs.readFileSync(aiEnvFile(), 'utf8').split(/\r?\n/);
+  } catch {
+    lines = ['# Lazy Terminal: API keys used by AI tools on this PC. Keep this file private.'];
+  }
+  for (const [name, value] of Object.entries(values)) {
+    const idx = lines.findIndex((l) => new RegExp(`^\\s*(?:export\\s+)?${name}\\s*=`).test(l));
+    if (value === null) {
+      if (idx >= 0) lines.splice(idx, 1);
+    } else if (idx >= 0) {
+      lines[idx] = `${name}=${value}`;
+    } else {
+      lines.push(`${name}=${value}`);
+    }
+  }
+  while (lines.length > 1 && lines[lines.length - 1] === '') lines.pop();
+  fs.mkdirSync(dataDir(), { recursive: true });
+  fs.writeFileSync(aiEnvFile(), `${lines.join('\n')}\n`, { encoding: 'utf8', mode: 0o600 });
+  try {
+    fs.chmodSync(aiEnvFile(), 0o600);
+  } catch {
+    // chmod is a no-op on Windows; the file lives in the user's own AppData folder
+  }
+}
+
+function removeLegacyKey(envName: string): void {
+  const legacy = readLegacyKeys();
+  if (!(envName in legacy)) return;
+  delete legacy[envName];
+  try {
+    if (Object.keys(legacy).length === 0) fs.unlinkSync(keysFile());
+    else fs.writeFileSync(keysFile(), JSON.stringify(legacy, null, 2), { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    // ignore
+  }
+}
+
+const GEMINI_API_BASE = () =>
+  (process.env.LAZY_TERMINAL_GEMINI_API || 'https://generativelanguage.googleapis.com').replace(/\/+$/, '');
+
+/**
+ * Checks a Google AI Studio key with the free "list models" call (costs nothing, uses no quota
+ * for generation) and picks a Flash model, since free-tier keys only get Flash models.
+ */
+export async function verifyGeminiKey(key: string): Promise<{ model: string | null }> {
+  const res = await fetch(`${GEMINI_API_BASE()}/v1beta/models?pageSize=200`, {
+    headers: { 'x-goog-api-key': key },
+    signal: AbortSignal.timeout(15_000),
+  }).catch((err: unknown) => {
+    throw new Error(`Could not reach Google to check the key: ${err instanceof Error ? err.message : String(err)}`);
+  });
+  if (res.status === 400 || res.status === 401 || res.status === 403) {
+    throw new Error('Google rejected this key. Copy it again from aistudio.google.com/apikey.');
+  }
+  if (!res.ok) throw new Error(`Google returned HTTP ${res.status} while checking the key.`);
+  const body = (await res.json().catch(() => ({}))) as {
+    models?: Array<{ name?: string; supportedGenerationMethods?: string[] }>;
+  };
+  const flash = (body.models || [])
+    .map((m) => ({ id: String(m.name || '').replace(/^models\//, ''), methods: m.supportedGenerationMethods || [] }))
+    .filter(
+      (m) =>
+        /flash/i.test(m.id) &&
+        !/image|tts|audio|live|embedding|exp|preview|thinking/i.test(m.id) &&
+        (m.methods.length === 0 || m.methods.includes('generateContent')),
+    )
+    .map((m) => m.id);
+  const pick = (re: RegExp) => flash.filter((id) => re.test(id)).sort().reverse()[0];
+  const model = pick(/^gemini-[\d.]+-flash$/) || pick(/flash-latest$/) || pick(/flash(?!-lite)/) || flash.sort().reverse()[0] || null;
+  return { model };
+}
+
+/** Save (or clear, with an empty key) the API key for a provider in the PC's .env file. */
+export async function saveApiKey(
+  provider: AuthProviderId,
+  key: string,
+): Promise<{ envName: string; cleared: boolean; envFile: string; model?: string | null }> {
   const envName = API_KEY_ENV[provider];
   if (!envName) {
     throw new Error(`${provider} does not support API key sign-in.`);
@@ -112,21 +232,28 @@ export function saveApiKey(provider: AuthProviderId, key: string): { envName: st
   if (clean && !/^[\x21-\x7e]{8,512}$/.test(clean)) {
     throw new Error('That does not look like a valid API key.');
   }
-  const stored = readStoredKeys();
-  if (clean) stored[envName] = clean;
-  else delete stored[envName];
 
-  fs.mkdirSync(dataDir(), { recursive: true });
-  fs.writeFileSync(keysFile(), JSON.stringify(stored, null, 2), { encoding: 'utf8', mode: 0o600 });
-  try {
-    fs.chmodSync(keysFile(), 0o600);
-  } catch {
-    // chmod is a no-op on Windows; the file lives in the user's own AppData folder
+  let model: string | null | undefined;
+  const updates: Record<string, string | null> = { [envName]: clean || null };
+  if (clean && provider === 'gemini') {
+    ({ model } = await verifyGeminiKey(clean));
+    // Free-tier keys only work with Flash models; pin one unless the user chose a model.
+    const userModel = readEnvFile().GEMINI_MODEL;
+    if (model && !userModel) {
+      updates.GEMINI_MODEL = model;
+      process.env.GEMINI_MODEL = model;
+    }
   }
+  if (!clean && provider === 'gemini') {
+    updates.GEMINI_MODEL = null;
+    delete process.env.GEMINI_MODEL;
+  }
+  writeEnvValues(updates);
+  removeLegacyKey(envName);
 
   if (clean) process.env[envName] = clean;
   else delete process.env[envName];
-  return { envName, cleared: !clean };
+  return { envName, cleared: !clean, envFile: aiEnvFile(), ...(model !== undefined ? { model } : {}) };
 }
 
 function snapshot(provider: AuthProviderId): LoginState | null {
