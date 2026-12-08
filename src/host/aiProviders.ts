@@ -288,7 +288,7 @@ export function inspectProviderAuth(
     if (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY) {
       return {
         authStatus: 'authenticated',
-        authDetail: 'API key environment variable configured',
+        authDetail: `Google AI Studio key set${process.env.GEMINI_MODEL ? ` (model ${process.env.GEMINI_MODEL})` : ''}. Free while the key's Google Cloud project has no billing account.`,
         launchSupported: true,
       };
     }
@@ -703,6 +703,11 @@ function runGeminiSingleAttempt(
 
   const spec = resolveWindowsExecutableSpawn(opts.executablePath, cliArgs);
   const env = withSpecEnv(spec, buildSafeChildEnv(opts.augmentedPath, opts.envOverrides));
+  // With a free AI Studio key, use it even if an old Google sign-in is cached (free personal
+  // Google sign-in no longer works for Gemini CLI). Never switches to anything paid.
+  if (env.GEMINI_API_KEY && !env.GEMINI_DEFAULT_AUTH_TYPE) {
+    env.GEMINI_DEFAULT_AUTH_TYPE = 'gemini-api-key';
+  }
 
   return new Promise<GeminiAttemptOutcome>((resolve) => {
     const child = spawn(spec.command, spec.args, {

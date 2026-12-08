@@ -95,13 +95,18 @@ export function AiSignInPanel({ toolId, toolName, onChanged }: AiSignInPanelProp
 
   const saveKey = () =>
     run(async () => {
-      await apiRequest(`/api/v1/cli/auth/${toolId}/api-key`, {
+      const res = await apiRequest<{ envFile?: string; model?: string | null }>(`/api/v1/cli/auth/${toolId}/api-key`, {
         method: 'POST',
         body: { apiKey },
         retries: 0,
+        timeoutMs: 30_000,
       });
       setApiKey('');
-      setNotice(`API key saved on your PC for ${toolName}.`);
+      setNotice(
+        `${toolId === 'gemini' ? 'Key checked with Google and saved' : 'API key saved'} on your PC${
+          res?.envFile ? ` in ${res.envFile}` : ''
+        }${res?.model ? `. Using the free ${res.model} model.` : '.'}`,
+      );
       await onChanged();
     });
 
@@ -199,7 +204,20 @@ export function AiSignInPanel({ toolId, toolName, onChanged }: AiSignInPanelProp
               Save
             </button>
           </div>
-          <p className="text-[10px] text-zinc-500">Stored only on your PC, in your user folder.</p>
+          {toolId === 'gemini' ? (
+            <p className="text-[10px] text-zinc-500">
+              Free: get a key at{' '}
+              <a href="https://aistudio.google.com/apikey" target="_blank" rel="noreferrer" className="underline text-blue-400">
+                aistudio.google.com/apikey
+              </a>{' '}
+              (sign in with Google, Create API key). Don't add a billing account to that project and it stays free.
+              Saved only in the .env file in your user folder on the PC.
+            </p>
+          ) : (
+            <p className="text-[10px] text-amber-300/80">
+              API keys for {toolName} are billed by the provider. Saved only in the .env file in your user folder on the PC.
+            </p>
+          )}
         </div>
       )}
 

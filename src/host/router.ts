@@ -1,3 +1,4 @@
+import path from 'path';
 import express, { Request, Response, NextFunction, Router } from 'express';
 import os from 'os';
 import { HostConfig, loadHostConfig } from './config';
@@ -15,7 +16,16 @@ import {
   startBrowserLogin,
   submitLoginCode,
 } from './aiAuth';
-import { connectGithub, createGithubRepo, disconnectGithub, getGithubStatus, loadGithubToken } from './githubConnector';
+import {
+  cloneGithubRepo,
+  connectGithub,
+  createGithubRepo,
+  disconnectGithub,
+  getGithubStatus,
+  listGithubRepos,
+  loadGithubToken,
+  signInWithLocalGithub,
+} from './githubConnector';
 import { validateSafePath } from '../server/fsSecurity';
 import { fsRouter } from '../server/fsRoutes';
 import { gitRouter } from '../server/gitRoutes';
@@ -581,11 +591,11 @@ export function createHostCompanion(
     res.json({ ...getAuthCapabilities(id), login: getLoginState(id) });
   });
 
-  router.post('/cli/auth/:id/api-key', requireSessionAuth, (req: Request, res: Response) => {
+  router.post('/cli/auth/:id/api-key', requireSessionAuth, async (req: Request, res: Response) => {
     const id = String(req.params.id);
     if (!isAuthProvider(id)) return authError(res, 404, `Unknown AI tool "${id}".`);
     try {
-      const result = saveApiKey(id, String(req.body?.apiKey || ''));
+      const result = await saveApiKey(id, String(req.body?.apiKey || ''));
       logger.info('Updated stored AI API key', { provider: id, envName: result.envName, cleared: result.cleared });
       res.json({ ok: true, ...result });
     } catch (err) {
@@ -617,8 +627,55 @@ export function createHostCompanion(
     res.json({ connected: false, user: null });
   });
 
+  // Reuse the GitHub sign-in already on the PC (GitHub CLI or Git Credential Manager).
+  router.post('/github/signin', requireSessionAuth, async (req: Request, res: Response) => {
+    try {
+      const { user, source } = await signInWithLocalGithub(req.body?.interactive === true);
+      logger.info('Connected GitHub account from PC sign-in', { login: user.login, source });
+      res.json({ connected: true, user, source });
+    } catch (err) {
+      ghError(res, 404, err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  router.get('/github/repos', requireSessionAuth, async (_req: Request, res: Response) => {
+    try {
+      res.json({ repos: await listGithubRepos() });
+    } catch (err) {
+      ghError(res, 400, err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  const githubCloneParent = (requested: unknown): { ok: true; path: string } | { ok: false; message: string } => {
+    const raw = requested ? String(requested) : path.join(config.defaultWorkspaceRoot, 'GitHub');
+    const validation = validateSafePath(raw, undefined, config.allowedRoots);
+    if (!validation.isValid || !validation.resolvedPath) {
+      return { ok: false, message: validation.errorMessage || 'Folder is outside the allowed roots.' };
+    }
+    return { ok: true, path: validation.resolvedPath };
+  };
+
+  router.post('/github/clone', requireSessionAuth, async (req: Request, res: Response) => {
+    const parent = githubCloneParent(req.body?.parentDir);
+    if (!parent.ok) return ghError(res, 403, parent.message);
+    try {
+      const cloned = await cloneGithubRepo({ repo: String(req.body?.repo || ''), parentDir: parent.path });
+      logger.info('Cloned GitHub repository', { repo: cloned.fullName, path: cloned.path });
+      res.json(cloned);
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      ghError(res, status === 409 ? 409 : 400, err instanceof Error ? err.message : String(err));
+    }
+  });
+
   router.post('/github/repos', requireSessionAuth, async (req: Request, res: Response) => {
     let pushFromPath: string | undefined;
+    let cloneTo: string | undefined;
+    if (req.body?.clone === true && !req.body?.pushFromPath) {
+      const parent = githubCloneParent(req.body?.parentDir);
+      if (!parent.ok) return ghError(res, 403, parent.message);
+      cloneTo = parent.path;
+    }
     if (req.body?.pushFromPath) {
       const validation = validateSafePath(String(req.body.pushFromPath), undefined, config.allowedRoots);
       if (!validation.isValid) return ghError(res, 403, validation.errorMessage || 'Folder is outside the allowed roots.');
@@ -630,6 +687,7 @@ export function createHostCompanion(
         description: req.body?.description ? String(req.body.description) : undefined,
         private: req.body?.private !== false,
         pushFromPath,
+        cloneTo,
       });
       logger.info('Created GitHub repository', { repo: repo.fullName, pushed: Boolean(repo.pushed) });
       res.json(repo);
