@@ -17,6 +17,28 @@ import {
   X,
 } from 'lucide-react';
 
+/** What each AI tool costs (checked Dec 2026). Free tools are listed first. */
+const TOOL_PRICING: Record<string, { free: boolean; note: string; link?: { label: string; url: string } }> = {
+  antigravity: {
+    free: true,
+    note: 'Free with a personal Google account (weekly limit). Sign in with Google once on the PC.',
+    link: { label: 'Antigravity plans', url: 'https://antigravity.google/docs/plans' },
+  },
+  gemini: {
+    free: true,
+    note: 'Free with a Google AI Studio API key (Flash models, about 250 requests a day). No card needed.',
+    link: { label: 'Get a free API key', url: 'https://aistudio.google.com/apikey' },
+  },
+  claude: {
+    free: false,
+    note: 'Paid plan needed: Claude Code does not work on a free Claude account.',
+  },
+  codex: {
+    free: false,
+    note: 'Paid plan needed: Codex CLI comes with ChatGPT Plus; API keys are billed.',
+  },
+};
+
 interface CliManagerScreenProps {
   onSwitchToTerminal: () => void;
 }
@@ -35,6 +57,10 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
   const [userConfirmedTrust, setUserConfirmedTrust] = useState(false);
   const [isInstalling, setIsInstalling] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [installResult, setInstallResult] = useState<{ tool: string; success: boolean; outputLog: string } | null>(null);
+  const orderedTools = [...cliTools].sort(
+    (a, b) => Number(!TOOL_PRICING[a.id]?.free) - Number(!TOOL_PRICING[b.id]?.free),
+  );
 
   const handleRefreshCatalog = async () => {
     setIsRefreshing(true);
@@ -69,7 +95,8 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
   const handleAuthorizeInstall = async () => {
     if (!selectedToolForAuth) return;
     setIsInstalling(true);
-    await installCliTool(selectedToolForAuth.id);
+    const result = await installCliTool(selectedToolForAuth.id);
+    if (result) setInstallResult({ tool: selectedToolForAuth.name, ...result });
     setIsInstalling(false);
     setSelectedToolForAuth(null);
     setUserConfirmedTrust(false);
@@ -110,14 +137,34 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
         <div className="space-y-0.5 text-xs">
           <div className="font-semibold text-zinc-200">Security & Authorization Protocol</div>
           <p className="text-zinc-400 text-[11px] leading-relaxed">
-            No agent installs or code updates execute without an explicit, human-readable preview and signed user confirmation.
+            Nothing is installed on your PC until you review the exact command and confirm it here.
           </p>
         </div>
       </div>
 
       {/* Agents Catalog List */}
       <div className="space-y-2.5">
-        {cliTools.map((tool) => {
+        {installResult && (
+          <div
+            className={`p-2.5 rounded-md border text-[11px] space-y-1 ${
+              installResult.success
+                ? 'bg-emerald-950/30 border-emerald-800/40 text-emerald-200'
+                : 'bg-rose-950/30 border-rose-800/40 text-rose-200'
+            }`}
+          >
+            <div className="font-semibold">
+              {installResult.success ? `${installResult.tool} installed on your PC.` : `${installResult.tool} was not installed.`}
+            </div>
+            <pre className="whitespace-pre-wrap break-all font-mono text-[10px] text-zinc-300 max-h-40 overflow-y-auto">
+              {installResult.outputLog}
+            </pre>
+            <button type="button" onClick={() => setInstallResult(null)} className="underline text-zinc-400 cursor-pointer">
+              Dismiss
+            </button>
+          </div>
+        )}
+        {orderedTools.map((tool) => {
+          const pricing = TOOL_PRICING[tool.id];
           const isInstalled =
             tool.status === 'installed' ||
             tool.status === 'needs_setup' ||
@@ -181,6 +228,33 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
 
               {/* Description */}
               <p className="text-xs text-zinc-400 leading-relaxed">{tool.description}</p>
+
+              {pricing && (
+                <div
+                  data-testid={`pricing-${tool.id}`}
+                  className={`flex items-start gap-1.5 text-[11px] leading-relaxed ${
+                    pricing.free ? 'text-emerald-300' : 'text-amber-300'
+                  }`}
+                >
+                  <span
+                    className={`shrink-0 px-1.5 rounded text-[10px] font-mono border ${
+                      pricing.free
+                        ? 'bg-emerald-950/40 border-emerald-800/40'
+                        : 'bg-amber-950/40 border-amber-800/40'
+                    }`}
+                  >
+                    {pricing.free ? 'FREE' : 'PAID PLAN NEEDED'}
+                  </span>
+                  <span>
+                    {pricing.note}{' '}
+                    {pricing.link && (
+                      <a href={pricing.link.url} target="_blank" rel="noreferrer" className="underline text-blue-400">
+                        {pricing.link.label}
+                      </a>
+                    )}
+                  </span>
+                </div>
+              )}
 
               {/* Capabilities & Permissions */}
               <div className="space-y-1 text-xs">

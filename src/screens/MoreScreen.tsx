@@ -123,7 +123,7 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
               ? 'bg-[#1c1f26] hover:bg-[#232731] text-amber-300 border-amber-900/50'
               : 'bg-emerald-950/40 hover:bg-emerald-900/40 text-emerald-200 border-emerald-800/50'
           }`}
-          title="Toggle PC network state to demonstrate offline queueing"
+          title="Pause the PC connection and queue actions offline"
         >
           {device.isOnline ? 'Go Offline' : 'Reconnect PC'}
         </button>
@@ -219,7 +219,7 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
             </div>
             <div>
               <div className="text-xs font-semibold text-zinc-100">CLI Tools & Permissions</div>
-              <div className="text-[11px] text-zinc-400">Claude Code, Codex, and Gemini CLI discovery</div>
+              <div className="text-[11px] text-zinc-400">Antigravity, Gemini, Claude Code and Codex: install and sign in</div>
             </div>
           </div>
           <ChevronRight className="w-4 h-4 text-zinc-500" />

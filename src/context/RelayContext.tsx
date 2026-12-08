@@ -301,7 +301,7 @@ interface RelayContextType {
   // Tools & Preview
   cliTools: AiCliTool[];
   refreshCliTools: () => Promise<void>;
-  installCliTool: (id: string) => Promise<void>;
+  installCliTool: (id: string) => Promise<{ success: boolean; outputLog: string } | null>;
   devServers: DevServer[];
   refreshDevServers: () => Promise<void>;
   isScanningPc: boolean;
@@ -1931,17 +1931,20 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     async (cliId: string) => {
       const adapter = getBackendAdapter();
       if (!adapter.isMock) {
+        let result: { success: boolean; outputLog: string } | null = null;
         try {
-          await adapter.cli.installTool(cliId);
-        } catch {
-          // Install may be disabled on host for security; re-probe real installation status
+          const res = await adapter.cli.installTool(cliId);
+          result = { success: Boolean(res.success), outputLog: res.outputLog || '' };
+        } catch (err) {
+          result = { success: false, outputLog: err instanceof Error ? err.message : String(err) };
         }
         await refreshCliTools();
-        return;
+        return result;
       }
       setCliTools((prev) =>
         prev.map((t) => (t.id === cliId ? { ...t, status: 'installed', version: 'mock' } : t)),
       );
+      return null;
     },
     [refreshCliTools],
   );

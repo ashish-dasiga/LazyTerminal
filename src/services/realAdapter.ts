@@ -550,7 +550,7 @@ class RealCliService implements ICliService {
     const res = await apiRequest<any>('/api/v1/cli/install', {
       method: 'POST',
       body: { toolId },
-      timeoutMs: 120_000,
+      timeoutMs: 11 * 60_000,
       retries: 0,
     });
     return {
