@@ -11,7 +11,7 @@ import { ChildProcess, spawn } from 'child_process';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { resolveWindowsExecutableSpawn } from './aiProviders';
+import { resolveWindowsExecutableSpawn, withSpecEnv } from './aiProviders';
 import { killProcessTree } from './terminalManager';
 
 export type AuthProviderId = 'claude' | 'codex' | 'gemini' | 'antigravity';
@@ -156,7 +156,7 @@ export function startBrowserLogin(provider: AuthProviderId, executablePath: stri
   const spec = resolveWindowsExecutableSpawn(executablePath, args);
   const child = spawn(spec.command, spec.args, {
     cwd: os.homedir(),
-    env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
+    env: withSpecEnv(spec, { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' }),
     stdio: ['pipe', 'pipe', 'pipe'],
     windowsHide: true,
   });

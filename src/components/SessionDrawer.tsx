@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { describeAgentStatus } from '../utils/agentStatus';
 import { useRelay } from '../context/RelayContext';
 import {
   Terminal,
@@ -72,25 +73,8 @@ export function SessionDrawer({
   const antigravityTool = cliTools.find((t) => t.id === 'antigravity');
 
   const getToolStatusBadge = (tool?: typeof claudeTool) => {
-    if (!tool) {
-      return {
-        status: 'Unavailable',
-        badgeClass: 'bg-zinc-800/80 text-zinc-400 border border-zinc-700/50',
-      };
-    }
-    if (tool.status === 'installed' || tool.status === 'running') {
-      return { status: 'Installed', badgeClass: 'bg-zinc-800 text-zinc-300' };
-    }
-    if (tool.status === 'needs_setup') {
-      return {
-        status: 'Needs Auth',
-        badgeClass: 'bg-amber-950/60 text-amber-300 border border-amber-800/40',
-      };
-    }
-    return {
-      status: 'Unavailable',
-      badgeClass: 'bg-zinc-800/80 text-zinc-400 border border-zinc-700/50',
-    };
+    const st = describeAgentStatus(tool);
+    return { status: st.label, badgeClass: st.badgeClass };
   };
 
   const claudeStatus = getToolStatusBadge(claudeTool);
@@ -169,7 +153,7 @@ export function SessionDrawer({
       id: 'antigravity',
       title: 'Antigravity',
       type: 'antigravity' as const,
-      subtitle: `Agent CLI · ${antigravityTool?.version || 'Not detected'}`,
+      subtitle: `Google agy CLI · ${antigravityTool?.version || 'Not detected'}`,
       status: antigravityStatus.status,
       badgeClass: antigravityStatus.badgeClass,
       icon: <Boxes className="w-3.5 h-3.5 text-zinc-400 shrink-0" />,

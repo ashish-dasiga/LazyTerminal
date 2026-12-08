@@ -111,6 +111,8 @@ export interface AiCliTool {
   authStatus?: 'authenticated' | 'unauthenticated' | 'unknown' | 'not_installed';
   authDetail?: string;
   launchSupported?: boolean;
+  /** Found on the PC but it failed to start when checked. */
+  launchFailed?: boolean;
 }
 
 export interface DevServer {

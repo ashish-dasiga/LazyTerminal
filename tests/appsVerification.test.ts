@@ -50,18 +50,18 @@ async function runPlaywrightAppsVerification() {
     await page.goto(`${baseUrl}/?view=laptop`, { waitUntil: 'networkidle' });
 
     // Verify Windows Laptop App is loaded
-    await page.waitForSelector('text=Relay Desktop Host', { timeout: 5000 });
+    await page.waitForSelector('[data-testid="pairing-qr"] svg', { timeout: 5000 });
     console.log('✓ Windows Laptop App is active.');
 
     // Find the current displayed token on Windows
-    const tokenDisplay = page.locator('.text-2xl.font-mono.font-bold').first();
+    const tokenDisplay = page.getByTestId('pairing-code');
     await tokenDisplay.waitFor({ state: 'visible', timeout: 3000 });
     const tokenBefore = (await tokenDisplay.textContent())?.trim();
     console.log(`  Initial displayed token on Windows: ${tokenBefore}`);
     assert.ok(tokenBefore && tokenBefore.length >= 6, 'Token must be at least 6 digits');
 
     // Click the "Generate new random token" button (RefreshCw button)
-    const regenerateBtn = page.locator('button[title*="Generate new random token"]').first();
+    const regenerateBtn = page.getByRole('button', { name: 'New code' });
     await regenerateBtn.click();
     await page.waitForTimeout(500);
 

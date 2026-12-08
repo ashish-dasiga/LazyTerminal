@@ -161,6 +161,11 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
         });
       });
 
+      // The fake session token is unknown to the real host, so answer the phone's heartbeat too.
+      await page.route('**/api/v1/session/heartbeat', (route) =>
+        route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' }),
+      );
+
       await page.goto('/?view=mobile');
 
       const input = page.locator('#pairing-code-input');
@@ -178,8 +183,8 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
       const activeSubmitBtn = page.locator('button[type="submit"]');
       await expect(activeSubmitBtn).toBeDisabled();
 
-      // Verify exactly one request is in-flight
-      expect(requestCount).toBe(1);
+      // Verify exactly one request is in-flight (it follows a quick reachability check)
+      await expect.poll(() => requestCount).toBe(1);
 
       // Verify payload received by the backend
       expect(requestPayload).toMatchObject({ pairingKey: '654-321' });
@@ -256,9 +261,9 @@ test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend 
       await expect(page.locator('text=Download APK')).toBeVisible();
       await expect(page.locator('text=Download EXE')).toBeVisible();
 
-      // PC host route shows the live pairing code window
+      // PC host route shows the live pairing code and QR on the main screen
       await page.goto('/?view=laptop');
-      await expect(page.locator('text=Token Window').first()).toBeVisible();
+      await expect(page.getByTestId('pairing-code')).toBeVisible();
     });
 
     test('accessible controls and keyboard-operable submit', async ({ page }) => {

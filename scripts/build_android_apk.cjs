@@ -100,6 +100,9 @@ const manifest = `<?xml version="1.0" encoding="utf-8"?>
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <!-- Camera: only for scanning the pairing QR code shown on the PC. Asked for at that moment. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
 
     <application
         android:label="@string/app_name"
@@ -112,11 +115,19 @@ const manifest = `<?xml version="1.0" encoding="utf-8"?>
         <activity
             android:name="com.lazyterm.app.MainActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Pairing QR scanned with the phone's own camera app opens lazyterminal://pair?... here. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="lazyterminal" android:host="pair" />
             </intent-filter>
         </activity>
     </application>
@@ -126,8 +137,15 @@ fs.writeFileSync(path.join(BUILD_DIR, 'AndroidManifest.xml'), manifest);
 // 5. Write MainActivity.java
 const mainActivityJava = `package com.lazyterm.app;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.webkit.PermissionRequest;
+import java.net.URLEncoder;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -139,7 +157,58 @@ import android.view.Window;
 import android.view.WindowManager;
 
 public class MainActivity extends Activity {
+    private static final int CAMERA_REQUEST = 4201;
     private WebView webView;
+    private PermissionRequest pendingCameraRequest;
+
+    /** Only lazyterminal://pair links are passed to the app; the web code validates them again. */
+    private static String pairUriFrom(Intent intent) {
+        if (intent == null) return null;
+        Uri data = intent.getData();
+        if (data == null || !"lazyterminal".equals(data.getScheme()) || !"pair".equals(data.getHost())) return null;
+        String text = data.toString();
+        return text.length() > 512 ? null : text;
+    }
+
+    private boolean hasCameraPermission() {
+        return Build.VERSION.SDK_INT < 23
+            || checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void grantCamera(PermissionRequest request) {
+        for (String res : request.getResources()) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(res)) {
+                request.grant(new String[] { PermissionRequest.RESOURCE_VIDEO_CAPTURE });
+                return;
+            }
+        }
+        request.deny();
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != CAMERA_REQUEST || pendingCameraRequest == null) return;
+        PermissionRequest request = pendingCameraRequest;
+        pendingCameraRequest = null;
+        if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+            grantCamera(request);
+        } else {
+            // The web page shows "camera permission denied" and offers manual entry.
+            request.deny();
+        }
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String pair = pairUriFrom(intent);
+        if (pair != null && webView != null) {
+            String js = "window.__ltHandlePairUri && window.__ltHandlePairUri(" + org.json.JSONObject.quote(pair) + ")";
+            webView.evaluateJavascript(js, null);
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {

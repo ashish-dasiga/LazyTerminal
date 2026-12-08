@@ -14,6 +14,10 @@ export default defineConfig({
   use: {
     ...devices['Pixel 7'],
     headless: true,
+    // Specs that use relative URLs (mobile-pairing) need a running host: PLAYWRIGHT_BASE_URL=http://127.0.0.1:9871
+    ...(process.env.PLAYWRIGHT_BASE_URL ? { baseURL: process.env.PLAYWRIGHT_BASE_URL } : {}),
+    // Set CHROMIUM_PATH to use an already-installed Chromium instead of Playwright's download.
+    ...(process.env.CHROMIUM_PATH ? { launchOptions: { executablePath: process.env.CHROMIUM_PATH } } : {}),
     trace: 'retain-on-failure',
     screenshot: 'only-on-failure',
   },

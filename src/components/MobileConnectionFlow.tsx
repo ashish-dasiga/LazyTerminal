@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useRelay } from '../context/RelayContext';
 import { 
   AlertCircle, 
@@ -7,9 +7,17 @@ import {
   CheckCircle2,
   RefreshCw,
   Settings,
-  Wifi
+  Wifi,
+  QrCode
 } from 'lucide-react';
 import { getAppConfig, setHostUrl } from '../services/config';
+import { QrScanner } from './QrScanner';
+import {
+  announcePairing,
+  formatPairingCode,
+  parsePairingPayload,
+  PairingTarget,
+} from '../utils/pairingLink';
 
 export function MobileConnectionFlow() {
   const { 
@@ -26,6 +34,84 @@ export function MobileConnectionFlow() {
   const [hostUrl, setHostUrlState] = useState(() => getAppConfig().hostBaseUrl);
   const [isEditingHost, setIsEditingHost] = useState(false);
   const [customHostInput, setCustomHostInput] = useState(hostUrl);
+
+  const [showScanner, setShowScanner] = useState(false);
+  const [qrNote, setQrNote] = useState<string | null>(null);
+  const [progressText, setProgressText] = useState<string | null>(null);
+  const busyRef = useRef(false);
+
+  /** Pair with what the QR code (or a lazyterminal:// link) said: no typing needed. */
+  const connectToTarget = useCallback(
+    async (target: PairingTarget) => {
+      if (busyRef.current) return;
+      busyRef.current = true;
+      setShowScanner(false);
+      setValidationError(null);
+      setConnectionError(null);
+      setQrNote(null);
+      setHostUrl(target.hostUrl);
+      setHostUrlState(target.hostUrl);
+      setCustomHostInput(target.hostUrl);
+      setTokenInput(formatPairingCode(target.code));
+      setIsVerifying(true);
+      const pcName = target.hostName || target.host;
+      try {
+        setProgressText(`Reaching ${pcName}...`);
+        const reachable = await announcePairing(target.hostUrl);
+        if (!reachable) {
+          setValidationError(
+            `Couldn't reach ${pcName} at ${target.hostUrl}. Check that the phone is on the same Wi-Fi as the PC and that Lazy Terminal is open there (and allowed through Windows Firewall).`,
+          );
+          return;
+        }
+        setProgressText(`Pairing with ${pcName}...`);
+        const ok = await connectWithKey(target.code);
+        if (!ok) {
+          setQrNote(
+            'The QR code on your PC changes after each pairing and when it expires. Scan the one showing now.',
+          );
+        }
+      } finally {
+        setProgressText(null);
+        setIsVerifying(false);
+        busyRef.current = false;
+      }
+    },
+    [connectWithKey, setConnectionError],
+  );
+
+  const handlePairingText = useCallback(
+    (text: string) => {
+      const parsed = parsePairingPayload(text);
+      if (!parsed.ok) {
+        setValidationError(parsed.error);
+        return;
+      }
+      void connectToTarget(parsed.target);
+    },
+    [connectToTarget],
+  );
+
+  // QR scanned with the phone's own camera app opens lazyterminal://pair?... in this app.
+  useEffect(() => {
+    const w = window as unknown as { __ltHandlePairUri?: (uri: string) => void };
+    w.__ltHandlePairUri = (uri: string) => handlePairingText(uri);
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const pairUri = params.get('pair');
+      if (pairUri) {
+        params.delete('pair');
+        const rest = params.toString();
+        window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
+        handlePairingText(pairUri);
+      }
+    } catch {
+      // ignore malformed location
+    }
+    return () => {
+      delete w.__ltHandlePairUri;
+    };
+  }, [handlePairingText]);
 
   const handleSaveHost = () => {
     let clean = customHostInput.trim();
@@ -71,10 +157,20 @@ export function MobileConnectionFlow() {
     }
 
     setValidationError(null);
+    setQrNote(null);
     if (connectionError) setConnectionError(null);
     setIsVerifying(true);
 
     try {
+      // Lets the PC show "Connecting" and gives a clear error if the PC can't be reached at all.
+      const targetUrl = getAppConfig().hostBaseUrl;
+      const reachable = await announcePairing(targetUrl);
+      if (!reachable) {
+        setValidationError(
+          `Couldn't reach the PC at ${targetUrl}. Check the address on the PC screen (including the port), that both devices are on the same Wi-Fi, and that Windows Firewall allows Lazy Terminal.`,
+        );
+        return;
+      }
       await connectWithKey(trimmed);
     } finally {
       setIsVerifying(false);
@@ -125,7 +221,7 @@ export function MobileConnectionFlow() {
               Connect to Windows PC
             </h1>
             <p className="text-xs text-zinc-400 leading-relaxed max-w-xs mx-auto">
-              Enter the Host PC IP and 6-digit pairing code shown on your Windows companion app.
+              Scan the QR code shown in Lazy Terminal on your PC, or type its address and pairing code.
             </p>
           </div>
 
@@ -139,6 +235,7 @@ export function MobileConnectionFlow() {
               <div className="leading-relaxed break-words flex-1">
                 <div className="font-semibold text-red-200 mb-0.5">Connection Failed</div>
                 <div>{activeError}</div>
+                {qrNote && <div className="mt-1 text-red-200/90">{qrNote}</div>}
                 <div className="mt-2 text-[10px] text-zinc-400 leading-tight border-t border-red-500/20 pt-1.5 space-y-0.5">
                   <div>1. Ensure phone & PC are on the same Wi-Fi.</div>
                   <div>2. Check that the Lazy Terminal Companion is open on PC.</div>
@@ -160,6 +257,40 @@ export function MobileConnectionFlow() {
               </div>
             </div>
           )}
+
+          {/* QR pairing: the quickest way in */}
+          <div className="space-y-3">
+            <button
+              type="button"
+              onClick={() => {
+                setValidationError(null);
+                setQrNote(null);
+                if (connectionError) setConnectionError(null);
+                setShowScanner(true);
+              }}
+              disabled={isVerifying}
+              aria-label="Scan QR Code"
+              data-testid="scan-qr-button"
+              className="w-full h-12 rounded-xl font-semibold text-sm flex items-center justify-center gap-2 cursor-pointer transition-all duration-150 bg-blue-600 hover:bg-blue-500 active:bg-blue-700 active:scale-[0.99] text-white shadow-md shadow-blue-600/20 disabled:opacity-50"
+            >
+              {isVerifying && progressText ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>{progressText}</span>
+                </>
+              ) : (
+                <>
+                  <QrCode className="w-4 h-4" />
+                  <span>Scan QR Code</span>
+                </>
+              )}
+            </button>
+            <div className="flex items-center gap-3 text-[10px] uppercase tracking-wider text-zinc-500">
+              <span className="flex-1 h-px bg-zinc-700/60" />
+              or enter manually
+              <span className="flex-1 h-px bg-zinc-700/60" />
+            </div>
+          </div>
 
           {/* Dual Input Pairing Form: Host IP + Code */}
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -226,7 +357,6 @@ export function MobileConnectionFlow() {
                   }}
                   placeholder="123-456"
                   disabled={isVerifying}
-                  autoFocus
                   className="w-full h-12 sm:h-13 px-4 bg-[#0d1017]/90 border border-zinc-700/60 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 rounded-xl text-base sm:text-lg font-mono font-bold tracking-widest text-center text-white placeholder:text-zinc-600 outline-none transition-all duration-150 disabled:opacity-50"
                 />
               </div>
@@ -256,6 +386,10 @@ export function MobileConnectionFlow() {
 
         </div>
       </main>
+
+      {showScanner && (
+        <QrScanner onDetected={(target) => void connectToTarget(target)} onClose={() => setShowScanner(false)} />
+      )}
 
       {/* Accessible Footer Security Badge */}
       <footer className="relative z-10 text-center py-2 text-[11px] text-zinc-500 font-mono flex items-center justify-center gap-1.5 shrink-0">

@@ -108,6 +108,9 @@ export async function startHostCompanionServer(
         const addr = server.address();
         const boundPort =
           typeof addr === 'object' && addr ? addr.port : companion.config.hostPort;
+        // The dashboard, QR code and connection URL must show the port actually bound
+        // (port 0 / an override can differ from the configured one).
+        companion.config.hostPort = boundPort;
 
         if (!options?.silentLogger) {
           const keyEnvelope = companion.pairing.getCurrentKeyEnvelope();

@@ -64,6 +64,28 @@ export interface ValidateKeyResponse {
 export interface ConnectHostRequest {
   pairingKey: string;
   ed25519ClientPublicKey?: string;
+  /** Short phone name shown on the PC screen (e.g. "Pixel 7 (Android 14)"). */
+  deviceLabel?: string;
+}
+
+/** Everything the PC dashboard shows. Served to the PC itself (loopback) only. */
+export interface HostDashboardResponse {
+  hostName: string;
+  serverStatus: 'running' | 'stopped' | 'starting';
+  protocol: 'http';
+  port: number;
+  primaryIp: string;
+  addresses: Array<{ address: string; interfaceName: string; url: string }>;
+  connectionUrl: string;
+  pairingKey: string;
+  expiresInSeconds: number;
+  qrPayload: string;
+  phoneConnection: {
+    state: 'disconnected' | 'connecting' | 'connected';
+    phones: Array<{ id: string; label: string; connectedAt: number; lastSeenAt: number }>;
+    connectingLabel?: string;
+  };
+  heartbeatTimeoutMs: number;
 }
 
 export interface ConnectHostResponse {
@@ -357,6 +379,8 @@ export interface CliStatusResponse {
   path?: string;
   authStatus?: 'authenticated' | 'unauthenticated' | 'unknown' | 'not_installed';
   authDetail?: string;
+  /** Found on disk but failed to start (e.g. `--version` errored). */
+  launchFailed?: boolean;
 }
 
 export interface ICliService {

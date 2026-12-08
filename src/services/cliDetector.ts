@@ -7,6 +7,7 @@ import { CliStatusResponse, InstallToolResponse } from './contracts';
 import {
   inspectProviderAuth,
   resolveWindowsExecutableSpawn,
+  withSpecEnv,
 } from '../host/aiProviders';
 import { killProcessTree } from '../host/terminalManager';
 
@@ -106,8 +107,8 @@ export const SUPPORTED_CLI_DEFINITIONS: CliMetadataConfig[] = [
     installScope: 'Global Windows Node.js (%APPDATA%\\npm)',
     runCommand: 'codex',
     permissionsRequired: ['Native Shell Execution', 'File System Read'],
-    capabilities: ['Non-interactive exec', 'Session resume', 'Workspace code synthesis'],
-    authEnvVars: ['OPENAI_API_KEY'],
+    capabilities: ['codex exec --json', 'Session resume', 'Edits inside the working folder'],
+    authEnvVars: ['OPENAI_API_KEY', 'CODEX_API_KEY'],
   },
   {
     id: 'gemini',
@@ -128,18 +129,19 @@ export const SUPPORTED_CLI_DEFINITIONS: CliMetadataConfig[] = [
   {
     id: 'antigravity',
     name: 'Antigravity',
-    cliName: 'antigravity',
-    binaryCandidates: ['antigravity.exe', 'antigravity.cmd', 'agy.exe', 'agy.cmd', 'agy'],
-    description: 'Autonomous agent runtime environment for automated workspace tasks.',
+    cliName: 'agy',
+    // Only the Antigravity CLI (agy). The IDE's own `antigravity` command opens the editor and is
+    // not a CLI agent, so having the IDE installed does not count as having the CLI.
+    binaryCandidates: ['agy.exe', 'agy.cmd', 'agy'],
+    description: 'Google Antigravity CLI agent (agy), headless mode with your Google account.',
     vendor: 'Google LLC',
     versionArgs: ['--version'],
     installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex',
     installScope: 'Windows PowerShell installer (%LOCALAPPDATA%\\agy\\bin)',
     runCommand: 'agy',
     permissionsRequired: ['Agent Runtime Control', 'Autonomous Workspace Execution'],
-    capabilities: ['Print mode (-p)', 'Desktop IDE launcher'],
-    authEnvVars: ['GOOGLE_API_KEY', 'ANTIGRAVITY_TOKEN'],
-    isAutomationRuntime: true,
+    capabilities: ['Headless mode (-p, JSON output)', 'Conversation resume'],
+    authEnvVars: [],
   },
 ];
 
@@ -235,12 +237,12 @@ export function getCapabilityMatrix(): CliCapabilityMatrixEntry[] {
       name: 'Antigravity',
       vendor: 'Google LLC',
       windowsSupport: 'verified',
-      authMechanism: 'Desktop IDE session (`agy.exe`)',
+      authMechanism: 'Google account sign-in cached by `agy` (run `agy` once on the PC)',
       nonInteractiveCheck: 'verified',
       interactivePtySession: 'unverified',
       autonomousDaemonBridge: 'unsupported',
       notes:
-        'Local `agy.exe` CLI binary is detectable for version/print mode, but headless autonomous agent streaming over a public daemon API is unsupported in MVP.',
+        'Uses the official Antigravity CLI (`agy`) headless mode: `agy --output-format json -p <prompt>`, resumed with `--conversation <id>`. The Antigravity IDE alone does not provide this CLI.',
     },
   ];
 }
@@ -257,8 +259,7 @@ export function findExecutableOnPath(candidateNames: string[]): string | null {
     path.join(homeDir, '.local', 'bin'),
     path.join(homeDir, 'AppData', 'Roaming', 'npm'),
     path.join(homeDir, 'AppData', 'Local', 'agy', 'bin'),
-    path.join(homeDir, 'AppData', 'Local', 'Programs', 'Antigravity', 'bin'),
-    path.join(homeDir, 'AppData', 'Local', 'Programs', 'Antigravity IDE', 'bin'),
+    path.join(homeDir, 'AppData', 'Local', 'Programs', 'agy', 'bin'),
   ].filter((d) => fs.existsSync(d));
 
   const allDirs = Array.from(new Set([...pathDirs, ...additionalDirs]));
@@ -299,7 +300,7 @@ async function runExecutableSafe(
     timeout,
     windowsHide: true,
     maxBuffer: 1024 * 64,
-    env,
+    env: withSpecEnv(spec, env),
   });
   return { stdout: String(res.stdout || ''), stderr: String(res.stderr || '') };
 }
@@ -344,13 +345,25 @@ export async function inspectCliStatus(nameOrId: string): Promise<CliStatusRespo
   }
 
   const version = await queryExecutableVersion(foundPath, def?.versionArgs || ['--version']);
+  if (!version) {
+    // Found on disk but it does not even answer --version: launching it for a prompt would fail too.
+    return {
+      cliName: nameOrId,
+      isInstalled: true,
+      path: foundPath,
+      version: 'Did not start',
+      authStatus: 'unknown',
+      authDetail: `Found at ${foundPath} but "${path.basename(foundPath)} --version" failed. Reinstall it or check that Node.js is installed.`,
+      launchFailed: true,
+    };
+  }
   const auth = inspectProviderAuth(def?.id || nameOrId, foundPath);
 
   return {
     cliName: nameOrId,
     isInstalled: true,
     path: foundPath,
-    version: version || 'Installed (version unknown)',
+    version,
     authStatus: auth.authStatus,
     authDetail: auth.authDetail,
   };
@@ -366,7 +379,7 @@ export async function getLiveCliCatalog(): Promise<AiCliTool[]> {
     const status = await inspectCliStatus(def.id);
     let uiStatus: AiCliTool['status'] = 'unavailable';
     if (status.isInstalled) {
-      uiStatus = status.authStatus === 'unauthenticated' ? 'needs_setup' : 'installed';
+      uiStatus = status.authStatus === 'unauthenticated' || status.launchFailed ? 'needs_setup' : 'installed';
     }
 
     tools.push({
@@ -385,7 +398,8 @@ export async function getLiveCliCatalog(): Promise<AiCliTool[]> {
       executablePath: status.path,
       authStatus: status.authStatus,
       authDetail: status.authDetail,
-      launchSupported: status.isInstalled,
+      launchSupported: status.isInstalled && !status.launchFailed,
+      launchFailed: Boolean(status.launchFailed),
     });
   }
 
@@ -437,6 +451,7 @@ export async function launchCliAgent(req: CliLaunchRequest): Promise<CliLaunchRe
   }
 
   if (def.isAutomationRuntime && (!req.args || req.args.length === 0)) {
+    // (No catalog entry is an automation-only runtime any more; kept for custom definitions.)
     return {
       toolId: def.id,
       launched: false,
@@ -518,6 +533,7 @@ export async function executeInstallTool(toolId: string): Promise<InstallToolRes
   // Run the vendor's official installer on the PC. Arguments are fixed per tool (no user input).
   let command: string;
   let args: string[];
+  let extraEnv: Record<string, string> | undefined;
   const npmPackage: Record<string, string> = {
     claude: '@anthropic-ai/claude-code',
     codex: '@openai/codex',
@@ -536,6 +552,7 @@ export async function executeInstallTool(toolId: string): Promise<InstallToolRes
     const spec = resolveWindowsExecutableSpawn(npmPath, ['install', '-g', npmPackage[def.id]]);
     command = spec.command;
     args = spec.args;
+    extraEnv = spec.env;
   } else if (def.id === 'antigravity' && process.platform === 'win32') {
     command = 'powershell.exe';
     args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://antigravity.google/cli/install.ps1 | iex'];
@@ -551,7 +568,7 @@ export async function executeInstallTool(toolId: string): Promise<InstallToolRes
   const log: string[] = [];
   const exitCode = await new Promise<number>((resolve) => {
     const child = spawn(command, args, {
-      env: process.env,
+      env: extraEnv ? { ...process.env, ...extraEnv } : process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,
     });

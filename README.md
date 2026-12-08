@@ -54,14 +54,27 @@
    - **Installation Directory**: Choose install directory (defaults to `%LOCALAPPDATA%\Programs\Lazy Terminal`).
    - **Shortcuts**: Automatically creates Start Menu and optional Desktop shortcuts.
    - **Finish**: Check "Launch Lazy Terminal" to run immediately.
-3. The companion starts in the background and opens the PC host window with the 6-digit pairing code. The Windows app is the PC host only; the phone UI is not part of it.
+3. The companion starts in the background and opens the PC host window. Its one screen shows the PC name, local IP, full address with port, the pairing code, a QR code for the phone, the host server state and the real phone connection state. The Windows app is the PC host only; the phone UI is not part of it.
 4. To uninstall, use **Windows Settings &rarr; Apps &rarr; Installed Apps &rarr; Lazy Terminal &rarr; Uninstall**.
 
 ### Mobile App Installation (Android Phone)
 1. Download **`LazyTerminal.apk`** on your phone from the download site or the [latest GitHub Release](https://github.com/ashish-dasiga/LazyTerminal/releases/latest). Allow your browser to install unknown apps when Android asks.
 2. Open the `.apk` on your Android device (Android 7.0 / API 21 through Android 15 supported).
 3. Ensure phone and PC are connected to the same Wi-Fi network.
-4. Enter your PC's IP address (displayed on the Windows companion screen) and the 6-digit pairing key.
+4. Tap **Scan QR Code** and point the camera at the QR code in the Lazy Terminal window on your PC (Android asks for camera permission the first time). Scanning the QR code with the phone's own camera app also opens Lazy Terminal and pairs.
+5. No camera? Type the address shown on the PC (for example `http://192.168.1.20:9871`) and the 6-digit pairing code instead.
+
+Pairing codes expire after 5 minutes and work once: after a phone pairs, the PC shows a new code and QR code. The PC shows a phone as **Connected** only while the app is open and sending heartbeats (every 5 seconds); it drops to **Disconnected** when the app is closed, loses Wi-Fi (after about 15 seconds), or the PC app restarts.
+
+### AI agents (all optional, all run on the PC with their own sign-in)
+| Agent | What Lazy Terminal runs | Sign-in | Cost |
+|---|---|---|---|
+| Antigravity CLI (`agy`) | `agy --output-format json -p <prompt>`, resumed with `--conversation <id>` | Run `agy` once on the PC and sign in with Google | Free with a personal Google account (weekly limit) |
+| Gemini CLI | `gemini -p <prompt> -o stream-json --resume <id>` | Free Google AI Studio API key (Google ended free personal-account access to Gemini CLI on 18 June 2026) | Free tier: Flash models, about 250 requests a day |
+| Codex CLI | `codex exec --json --sandbox workspace-write`, resumed with `codex exec resume <id>` | `codex login` with your ChatGPT account | Needs a ChatGPT plan that includes Codex |
+| Claude Code | `claude -p <prompt> --output-format stream-json --resume <id>` | `claude auth login` | Needs a paid Claude plan |
+
+Each agent session is its own process and its own conversation; switching agents never sends a prompt to another one. Only the Antigravity CLI counts as Antigravity: having the Antigravity IDE installed is not enough. Settings: `LAZY_TERMINAL_AI_TIMEOUT_MS` (default 10 minutes per prompt), `LAZY_TERMINAL_CODEX_SANDBOX` (`read-only`, `workspace-write`, `danger-full-access`), `LAZY_TERMINAL_HOST_IP` (force the address in the QR code).
 
 ---
 
@@ -182,8 +195,8 @@ npm run test:shreya
 # 4. Playwright End-to-End browser verification
 node --import tsx tests/e2ePlaywright.test.ts
 
-# 5. Playwright Windows companion sync flow
-npm run test:sync
+# 5. QR pairing and phone connection state (real host, fake phone camera)
+CHROMIUM_PATH=/opt/pw-browsers/chromium npx playwright test e2e/qr-pairing.spec.ts
 
 # 6. Playwright Apps token, directory, and auth verification
 npm run test:apps
