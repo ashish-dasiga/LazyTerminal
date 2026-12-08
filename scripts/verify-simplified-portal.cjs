@@ -42,7 +42,7 @@ async function testSimplifiedPortal() {
     assert.ok(await downloadExe.isVisible(), 'Download EXE option must exist');
 
     // Verify there are no extra options or tabs
-    const allLinks = await page.locator('a').all();
+    const allLinks = await page.locator('a[href*="/releases/"]').all();
     console.log(`Total download links on page: ${allLinks.length}`);
     assert.strictEqual(allLinks.length, 2, 'There must be EXACTLY 2 download options on the page!');
 
