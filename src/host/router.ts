@@ -440,7 +440,19 @@ export function createHostCompanion(
         res.write(`data: ${JSON.stringify(line)}\n\n`);
       });
 
+      // An open stream means the phone app is live: keep its session marked as seen (so the PC
+      // window's "phones connected" count is accurate) and keep idle proxies from dropping it.
+      const streamToken = extractSessionToken(req);
+      const heartbeat = setInterval(() => {
+        if (!pairing.validateSessionToken(streamToken)) {
+          res.end();
+          return;
+        }
+        res.write(': ping\n\n');
+      }, 20_000);
+
       req.on('close', () => {
+        clearInterval(heartbeat);
         unsubscribe();
       });
     }
