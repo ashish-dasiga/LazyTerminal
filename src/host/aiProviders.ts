@@ -266,7 +266,7 @@ export function inspectProviderAuth(
 
     return {
       authStatus: 'unauthenticated',
-      authDetail: 'Sign in with "gemini" on Windows PC or set GEMINI_API_KEY',
+      authDetail: 'Paste a free Google AI Studio API key below (aistudio.google.com/apikey). Google sign-in no longer has a free tier for Gemini CLI.',
       launchSupported: true,
     };
   }

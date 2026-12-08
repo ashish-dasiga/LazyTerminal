@@ -1,4 +1,4 @@
-import { execFile } from 'child_process';
+import { execFile, spawn } from 'child_process';
 import { promisify } from 'util';
 import path from 'path';
 import fs from 'fs';
@@ -8,6 +8,7 @@ import {
   inspectProviderAuth,
   resolveWindowsExecutableSpawn,
 } from '../host/aiProviders';
+import { killProcessTree } from '../host/terminalManager';
 
 const execFileAsync = promisify(execFile);
 
@@ -132,8 +133,8 @@ export const SUPPORTED_CLI_DEFINITIONS: CliMetadataConfig[] = [
     description: 'Autonomous agent runtime environment for automated workspace tasks.',
     vendor: 'Google LLC',
     versionArgs: ['--version'],
-    installCommand: 'agy --version',
-    installScope: 'Local Antigravity IDE / CLI Companion (%LOCALAPPDATA%\\agy\\bin)',
+    installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex',
+    installScope: 'Windows PowerShell installer (%LOCALAPPDATA%\\agy\\bin)',
     runCommand: 'agy',
     permissionsRequired: ['Agent Runtime Control', 'Autonomous Workspace Execution'],
     capabilities: ['Print mode (-p)', 'Desktop IDE launcher'],
@@ -514,10 +515,72 @@ export async function executeInstallTool(toolId: string): Promise<InstallToolRes
     };
   }
 
+  // Run the vendor's official installer on the PC. Arguments are fixed per tool (no user input).
+  let command: string;
+  let args: string[];
+  const npmPackage: Record<string, string> = {
+    claude: '@anthropic-ai/claude-code',
+    codex: '@openai/codex',
+    gemini: '@google/gemini-cli',
+  };
+  if (npmPackage[def.id]) {
+    const npmPath = findExecutableOnPath(process.platform === 'win32' ? ['npm.cmd', 'npm.exe'] : ['npm']);
+    if (!npmPath) {
+      return {
+        toolId,
+        success: false,
+        installedVersion: '',
+        outputLog: 'Node.js (npm) is not installed on this PC. Install Node.js LTS from https://nodejs.org first.',
+      };
+    }
+    const spec = resolveWindowsExecutableSpawn(npmPath, ['install', '-g', npmPackage[def.id]]);
+    command = spec.command;
+    args = spec.args;
+  } else if (def.id === 'antigravity' && process.platform === 'win32') {
+    command = 'powershell.exe';
+    args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://antigravity.google/cli/install.ps1 | iex'];
+  } else {
+    return {
+      toolId,
+      success: false,
+      installedVersion: '',
+      outputLog: `Automatic install of ${def.name} is only supported on Windows. Run: ${def.installCommand}`,
+    };
+  }
+
+  const log: string[] = [];
+  const exitCode = await new Promise<number>((resolve) => {
+    const child = spawn(command, args, {
+      env: process.env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true,
+    });
+    const timer = setTimeout(() => {
+      log.push('[Install timed out after 10 minutes]');
+      killProcessTree(child.pid);
+    }, 10 * 60_000);
+    const collect = (chunk: Buffer) => {
+      log.push(...chunk.toString().split(/\r?\n/).filter((l) => l.trim()));
+      if (log.length > 200) log.splice(0, log.length - 200);
+    };
+    child.stdout.on('data', collect);
+    child.stderr.on('data', collect);
+    child.on('error', (err) => {
+      clearTimeout(timer);
+      log.push(err.message);
+      resolve(1);
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve(code ?? 1);
+    });
+  });
+
+  const after = await inspectCliStatus(def.id);
   return {
     toolId,
-    success: false,
-    installedVersion: '',
-    outputLog: `Installation requires elevated terminal authorization. Command: ${def.installCommand}`,
+    success: exitCode === 0 && after.isInstalled,
+    installedVersion: after.version || '',
+    outputLog: log.slice(-40).join('\n') || `Installer exited with code ${exitCode}`,
   };
 }

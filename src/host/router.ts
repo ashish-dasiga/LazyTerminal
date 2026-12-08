@@ -15,6 +15,8 @@ import {
   startBrowserLogin,
   submitLoginCode,
 } from './aiAuth';
+import { connectGithub, createGithubRepo, disconnectGithub, getGithubStatus, loadGithubToken } from './githubConnector';
+import { validateSafePath } from '../server/fsSecurity';
 import { fsRouter } from '../server/fsRoutes';
 import { gitRouter } from '../server/gitRoutes';
 import { shreyaRouter } from '../server/shreyaRouter';
@@ -72,6 +74,7 @@ export function createHostCompanion(
   const logger = createHostLogger({ silent: options?.silentLogger });
   const pairing = new PairingManager(config, logger, { nowFn: options?.nowFn });
   loadStoredApiKeys();
+  loadGithubToken();
   const terminal = new TerminalSessionManager(config, logger);
 
   const router = express.Router();
@@ -526,6 +529,52 @@ export function createHostCompanion(
       res.json({ ok: true, ...result });
     } catch (err) {
       authError(res, 400, err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  // GitHub connector (free REST API with the person's personal access token).
+  const ghError = (res: Response, status: number, message: string) =>
+    res.status(status).json({ error: { code: 'GITHUB_ERROR', message, retryable: false } });
+
+  router.get('/github/status', requireSessionAuth, async (_req: Request, res: Response) => {
+    res.json(await getGithubStatus());
+  });
+
+  router.post('/github/token', requireSessionAuth, async (req: Request, res: Response) => {
+    try {
+      const user = await connectGithub(String(req.body?.token || ''));
+      logger.info('Connected GitHub account', { login: user.login });
+      res.json({ connected: true, user });
+    } catch (err) {
+      ghError(res, 400, err instanceof Error ? err.message : String(err));
+    }
+  });
+
+  router.delete('/github/token', requireSessionAuth, (_req: Request, res: Response) => {
+    disconnectGithub();
+    logger.info('Disconnected GitHub account');
+    res.json({ connected: false, user: null });
+  });
+
+  router.post('/github/repos', requireSessionAuth, async (req: Request, res: Response) => {
+    let pushFromPath: string | undefined;
+    if (req.body?.pushFromPath) {
+      const validation = validateSafePath(String(req.body.pushFromPath), undefined, config.allowedRoots);
+      if (!validation.isValid) return ghError(res, 403, validation.errorMessage || 'Folder is outside the allowed roots.');
+      pushFromPath = validation.resolvedPath;
+    }
+    try {
+      const repo = await createGithubRepo({
+        name: String(req.body?.name || ''),
+        description: req.body?.description ? String(req.body.description) : undefined,
+        private: req.body?.private !== false,
+        pushFromPath,
+      });
+      logger.info('Created GitHub repository', { repo: repo.fullName, pushed: Boolean(repo.pushed) });
+      res.json(repo);
+    } catch (err) {
+      const status = (err as { status?: number }).status;
+      ghError(res, status === 422 ? 409 : 400, err instanceof Error ? err.message : String(err));
     }
   });
 

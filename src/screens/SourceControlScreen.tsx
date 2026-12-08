@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useRelay } from '../context/RelayContext';
 import { getBackendAdapter } from '../services';
+import { GithubPanel } from '../components/GithubPanel';
 import {
   GitBranch,
   GitCommit,
@@ -159,10 +160,9 @@ export function SourceControlScreen() {
     }
   };
 
-  if (isNonGitWorkspace) {
-    return (
+  const nonRepoView = isNonGitWorkspace ? (
       <div
-        className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#121419] text-zinc-100 font-sans"
+        className="space-y-4"
         data-testid="git-non-repo-state"
       >
         <div className="flex items-center gap-2">
@@ -178,7 +178,7 @@ export function SourceControlScreen() {
               {activeProject.path || activeProject.name}
             </p>
             <p className="text-[11px] text-zinc-500">
-              This Windows workspace folder does not contain a Git repository. Explorer and PowerShell sessions work normally.
+              This folder is not a Git repository yet. Create a GitHub repository below to push it, or run git init in the terminal.
             </p>
           </div>
           <button
@@ -191,8 +191,7 @@ export function SourceControlScreen() {
           </button>
         </div>
       </div>
-    );
-  }
+  ) : null;
 
   const dirtyFiles = gitStatus
     ? gitStatus.changedFiles.map((cf) => ({
@@ -217,6 +216,8 @@ export function SourceControlScreen() {
 
   return (
     <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#121419] text-zinc-100 font-sans">
+      {nonRepoView ?? (
+      <>
       {/* Top Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -428,6 +429,15 @@ export function SourceControlScreen() {
           ) : null}
         </div>
       </div>
+
+      </>
+      )}
+
+      <GithubPanel
+        projectPath={activeProject.path}
+        projectName={activeProject.name}
+        onPushed={() => refreshGitStatus().catch(() => {})}
+      />
 
       {/* Branch Switch Modal */}
       {showBranchModal && (
