@@ -1,6 +1,16 @@
-import React, { useState, useEffect } from 'react';
-import { Smartphone, Laptop, CheckCircle2, ShieldCheck, ArrowDownToLine } from 'lucide-react';
-import { useRelay } from '../context/RelayContext';
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowDownToLine,
+  CheckCircle2,
+  FolderOpen,
+  GitBranch,
+  Laptop,
+  ShieldCheck,
+  Smartphone,
+  Sparkles,
+  SquareTerminal,
+  Wifi,
+} from 'lucide-react';
 
 // Installers are built in CI and attached to GitHub Releases (see .github/workflows/release.yml).
 // "releases/latest/download/<name>" always points at the newest release's file.
@@ -32,8 +42,30 @@ const STEPS: Record<'apk' | 'exe', string[]> = {
   ],
 };
 
+const FEATURES = [
+  {
+    icon: <SquareTerminal className="w-5 h-5" />,
+    title: 'Real terminal',
+    body: 'PowerShell and CMD sessions on your PC that keep running when the phone sleeps.',
+  },
+  {
+    icon: <FolderOpen className="w-5 h-5" />,
+    title: 'Your whole PC',
+    body: 'Browse every drive, open and edit files, and start web servers you can preview on the phone.',
+  },
+  {
+    icon: <GitBranch className="w-5 h-5" />,
+    title: 'Git and GitHub',
+    body: 'Commit, push and pull, or create a new GitHub repository straight from the phone.',
+  },
+  {
+    icon: <Sparkles className="w-5 h-5" />,
+    title: 'Free AI coding',
+    body: 'Install and sign in to Antigravity and Gemini CLI on your PC, then drive them from your phone.',
+  },
+];
+
 export function SimpleDownloadPortal() {
-  const { setActiveFrontend } = useRelay();
   const [downloadingApk, setDownloadingApk] = useState(false);
   const [downloadingExe, setDownloadingExe] = useState(false);
   const [iconUrl, setIconUrl] = useState('/icon.jpeg');
@@ -63,29 +95,22 @@ export function SimpleDownloadPortal() {
     };
   }, []);
 
-  const handleDownloadApk = () => {
-    setDownloadingApk(true);
-    setTimeout(() => setDownloadingApk(false), 2500);
+  const flash = (set: (v: boolean) => void) => () => {
+    set(true);
+    setTimeout(() => set(false), 2500);
   };
-
-  const handleDownloadExe = () => {
-    setDownloadingExe(true);
-    setTimeout(() => setDownloadingExe(false), 2500);
-  };
-
-  const versionLabel = version ? version : 'Latest';
 
   const apkCard = (
     <DownloadCard
       key="apk"
       href={APK_URL}
-      onClick={handleDownloadApk}
+      onClick={flash(setDownloadingApk)}
       started={downloadingApk}
       title="Download APK"
-      subtitle={`Android Phone App • ${versionLabel}`}
+      platform="Android phone"
+      detail="Android 5 or newer"
       recommended={device === 'android'}
-      accent="emerald"
-      icon={<Smartphone className="w-5 h-5" />}
+      icon={<Smartphone className="w-6 h-6" />}
       steps={STEPS.apk}
       testId="download-apk"
     />
@@ -95,13 +120,13 @@ export function SimpleDownloadPortal() {
     <DownloadCard
       key="exe"
       href={EXE_URL}
-      onClick={handleDownloadExe}
+      onClick={flash(setDownloadingExe)}
       started={downloadingExe}
       title="Download EXE"
-      subtitle={`Windows PC Installer • x64 • ${versionLabel}`}
+      platform="Windows PC"
+      detail="Windows 10 or 11 · 64-bit"
       recommended={device === 'windows'}
-      accent="sky"
-      icon={<Laptop className="w-5 h-5" />}
+      icon={<Laptop className="w-6 h-6" />}
       steps={STEPS.exe}
       testId="download-exe"
     />
@@ -111,61 +136,95 @@ export function SimpleDownloadPortal() {
   const cards = device === 'android' ? [apkCard, exeCard] : [exeCard, apkCard];
 
   return (
-    <div className="min-h-screen min-h-[100dvh] w-full bg-[#07080a] text-zinc-100 flex flex-col items-center justify-center p-6 relative overflow-y-auto overflow-x-hidden select-none font-sans">
-      {/* Ambient background glow themed to icon */}
+    <div className="relative min-h-screen min-h-[100dvh] w-full bg-black text-zinc-100 overflow-x-hidden font-sans">
+      {/* soft glow behind the icon, in the cat's pink */}
       <div
-        className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[520px] h-[520px] rounded-full pointer-events-none opacity-20 blur-[120px]"
-        style={{
-          background: 'radial-gradient(circle, rgba(56, 189, 248, 0.35) 0%, rgba(37, 99, 235, 0.2) 50%, transparent 80%)'
-        }}
+        aria-hidden
+        className="pointer-events-none absolute left-1/2 top-0 -translate-x-1/2 w-[900px] h-[600px] opacity-40 blur-[120px]"
+        style={{ background: 'radial-gradient(closest-side, rgba(244,143,177,0.22), rgba(99,102,241,0.10) 60%, transparent)' }}
       />
 
-      <main className="relative z-10 w-full max-w-md flex flex-col items-center text-center py-6">
-        {/* App Icon */}
-        <div className="relative group mb-6">
-          <div className="absolute -inset-1.5 rounded-2xl bg-gradient-to-tr from-cyan-500/20 via-blue-600/20 to-sky-400/20 blur-md opacity-75 group-hover:opacity-100 transition duration-300" />
+      <main className="relative mx-auto w-full max-w-5xl px-5 sm:px-8">
+        {/* Hero */}
+        <section className="pt-10 sm:pt-16 pb-10 flex flex-col items-center text-center">
           <img
             src={iconUrl}
             alt="Lazy Terminal Icon"
-            className="relative w-24 h-24 sm:w-28 sm:h-28 rounded-2xl object-cover border border-[#272d3d] shadow-2xl transition duration-200 group-hover:scale-[1.02]"
+            className="w-40 h-auto sm:w-52 select-none mix-blend-screen"
             onError={(e) => {
               (e.target as HTMLImageElement).src = './icon.jpeg';
             }}
           />
-        </div>
+          <h1 className="mt-6 text-4xl sm:text-6xl font-bold tracking-tight text-white">Lazy Terminal</h1>
+          <p className="mt-4 max-w-xl text-base sm:text-lg text-zinc-300 leading-relaxed">
+            Code on your PC from the couch. Your phone runs the terminal, files, Git and AI tools on your Windows PC
+            over Wi-Fi.
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
+            <Pill icon={<ShieldCheck className="w-3.5 h-3.5" />}>Free, no account</Pill>
+            <Pill icon={<Wifi className="w-3.5 h-3.5" />}>Stays on your Wi-Fi</Pill>
+            <Pill>{version ? `Latest: ${version}` : 'Latest release'}</Pill>
+          </div>
+        </section>
 
-        {/* Title & Tagline */}
-        <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white mb-2">
-          Lazy Terminal
-        </h1>
-        <p className="text-sm sm:text-base text-zinc-400 max-w-sm mb-2 leading-relaxed">
-          Control your Windows PC from your Android phone over Wi-Fi.
-        </p>
-        <p className="text-xs text-zinc-500 max-w-sm mb-8 leading-relaxed">
-          Install the PC app on your computer and the phone app on your phone.
-        </p>
+        {/* Downloads */}
+        <section aria-label="Downloads" className="grid gap-5 md:grid-cols-2">
+          {cards}
+        </section>
 
-        {/* 2 Simple Download Options */}
-        <div className="w-full flex flex-col gap-4">{cards}</div>
+        {/* How it works */}
+        <section className="mt-16">
+          <h2 className="text-center text-sm font-semibold uppercase tracking-[0.2em] text-zinc-500">How it works</h2>
+          <ol className="mt-6 grid gap-4 sm:grid-cols-3">
+            {[
+              ['Install on your PC', 'The PC app runs quietly and shows a 6-digit pairing code.'],
+              ['Install on your phone', 'Use the same Wi-Fi network as your PC.'],
+              ['Pair and go', 'Type the code once. Your phone now controls the PC.'],
+            ].map(([title, body], i) => (
+              <li key={title} className="rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+                <span className="inline-flex w-7 h-7 items-center justify-center rounded-full bg-pink-300/15 text-pink-200 text-xs font-mono font-semibold">
+                  {i + 1}
+                </span>
+                <p className="mt-3 text-sm font-semibold text-white">{title}</p>
+                <p className="mt-1 text-sm text-zinc-400 leading-relaxed">{body}</p>
+              </li>
+            ))}
+          </ol>
+        </section>
 
-        {/* Option to launch directly in browser */}
-        <div className="mt-5">
-          <button
-            type="button"
-            onClick={() => setActiveFrontend('mobile')}
-            className="text-xs text-zinc-400 hover:text-sky-400 underline underline-offset-4 transition-colors cursor-pointer"
-          >
-            Or open Mobile Web App directly in browser &rarr;
-          </button>
-        </div>
+        {/* Features */}
+        <section className="mt-16">
+          <h2 className="text-center text-sm font-semibold uppercase tracking-[0.2em] text-zinc-500">What you can do</h2>
+          <div className="mt-6 grid gap-4 sm:grid-cols-2">
+            {FEATURES.map((f) => (
+              <div key={f.title} className="flex gap-4 rounded-2xl border border-white/10 bg-white/[0.03] p-5">
+                <div className="shrink-0 w-10 h-10 rounded-xl bg-white text-black flex items-center justify-center">
+                  {f.icon}
+                </div>
+                <div>
+                  <p className="text-sm font-semibold text-white">{f.title}</p>
+                  <p className="mt-1 text-sm text-zinc-400 leading-relaxed">{f.body}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
 
-        {/* Minimalist Trust & Security Footer */}
-        <div className="mt-8 flex items-center gap-2 text-xs text-zinc-500">
-          <ShieldCheck className="w-4 h-4 text-zinc-400" />
-          <span>100% Free & Local • No Cloud Relay</span>
-        </div>
+        <footer className="mt-16 mb-10 flex flex-col sm:flex-row items-center justify-between gap-3 border-t border-white/10 pt-6 text-xs text-zinc-500">
+          <span>Nothing leaves your network. No cloud relay, no sign-up, no fees.</span>
+          <span className="font-mono">{`> lazy terminal`}</span>
+        </footer>
       </main>
     </div>
+  );
+}
+
+function Pill({ icon, children }: { icon?: React.ReactNode; children: React.ReactNode }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-1 text-zinc-300">
+      {icon}
+      {children}
+    </span>
   );
 }
 
@@ -174,64 +233,55 @@ interface DownloadCardProps {
   onClick: () => void;
   started: boolean;
   title: string;
-  subtitle: string;
+  platform: string;
+  detail: string;
   recommended: boolean;
-  accent: 'emerald' | 'sky';
   icon: React.ReactNode;
   steps: string[];
   testId: string;
 }
 
-function DownloadCard({ href, onClick, started, title, subtitle, recommended, accent, icon, steps, testId }: DownloadCardProps) {
-  const accentClasses =
-    accent === 'emerald'
-      ? { badge: 'bg-emerald-500/10 border-emerald-500/20 text-emerald-400', started: 'text-emerald-400' }
-      : { badge: 'bg-sky-500/10 border-sky-500/20 text-sky-400', started: 'text-sky-400' };
-
+function DownloadCard({ href, onClick, started, title, platform, detail, recommended, icon, steps, testId }: DownloadCardProps) {
   return (
     <div
       data-testid={testId}
-      className={`w-full rounded-xl border bg-[#0d1016] text-left overflow-hidden shadow-lg ${
-        recommended ? 'border-blue-500/50' : 'border-[#262c3c]'
+      className={`relative flex flex-col rounded-3xl border p-6 text-left transition-colors ${
+        recommended ? 'border-pink-300/40 bg-white/[0.06]' : 'border-white/10 bg-white/[0.03]'
       }`}
     >
+      {recommended && (
+        <span className="absolute -top-3 right-6 rounded-full bg-pink-200 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-black">
+          For this device
+        </span>
+      )}
+      <div className="flex items-center gap-3">
+        <div className="w-12 h-12 rounded-2xl bg-white/10 text-white flex items-center justify-center">{icon}</div>
+        <div>
+          <p className="text-lg font-semibold text-white">{platform}</p>
+          <p className="text-xs text-zinc-400">{detail}</p>
+        </div>
+      </div>
+
       <a
         href={href}
         onClick={onClick}
-        className="group relative flex items-center justify-between w-full px-5 py-4 bg-[#12151d] hover:bg-[#181c26] active:scale-[0.99] transition-all duration-200 cursor-pointer"
+        className="group mt-5 flex items-center justify-center gap-2 rounded-2xl bg-white px-5 py-3.5 text-sm font-semibold text-black hover:bg-zinc-200 active:scale-[0.99] transition"
       >
-        <div className="flex items-center gap-3.5">
-          <div className={`w-10 h-10 rounded-lg border flex items-center justify-center group-hover:scale-105 transition-transform ${accentClasses.badge}`}>
-            {icon}
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-semibold text-white group-hover:text-blue-400 transition-colors">{title}</span>
-              {recommended && (
-                <span className="text-[10px] font-medium uppercase tracking-wide px-1.5 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30">
-                  For this device
-                </span>
-              )}
-            </div>
-            <div className="text-xs text-zinc-400 font-mono">{subtitle}</div>
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2 text-zinc-400 group-hover:text-white">
-          {started ? (
-            <span className={`flex items-center gap-1.5 text-xs font-medium ${accentClasses.started}`}>
-              <CheckCircle2 className="w-4 h-4" /> Started
-            </span>
-          ) : (
-            <ArrowDownToLine className="w-5 h-5 group-hover:translate-y-0.5 transition-transform" />
-          )}
-        </div>
+        {started ? (
+          <>
+            <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Download started
+          </>
+        ) : (
+          <>
+            <ArrowDownToLine className="w-4 h-4 group-hover:translate-y-0.5 transition-transform" /> {title}
+          </>
+        )}
       </a>
 
-      <ol className="px-5 py-3 space-y-1.5 border-t border-[#1d2230]">
+      <ol className="mt-5 space-y-2.5">
         {steps.map((step, i) => (
-          <li key={i} className="flex gap-2.5 text-xs text-zinc-400 leading-relaxed">
-            <span className="shrink-0 w-4 h-4 mt-[1px] rounded-full bg-[#1b2030] text-[10px] text-zinc-300 flex items-center justify-center font-mono">
+          <li key={i} className="flex gap-3 text-sm text-zinc-400 leading-relaxed">
+            <span className="shrink-0 mt-0.5 w-5 h-5 rounded-full border border-white/15 text-[10px] text-zinc-300 flex items-center justify-center font-mono">
               {i + 1}
             </span>
             <span>{step}</span>
