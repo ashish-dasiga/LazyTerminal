@@ -36,6 +36,8 @@ test.describe.serial('AI CLIs use the sign-in already on the PC (no Claude CLI i
     'CLAUDE_CONFIG_DIR',
     'AGY_STAND_IN_SIGNED_OUT',
     'LAZY_TERMINAL_CLAUDE_DESKTOP_DIR',
+    'ANTHROPIC_BASE_URL',
+    'ANTHROPIC_MODEL',
   ];
   let desktopClaudeDir = '';
 
@@ -79,6 +81,9 @@ test.describe.serial('AI CLIs use the sign-in already on the PC (no Claude CLI i
     delete process.env.AGY_STAND_IN_SIGNED_OUT;
     // Someone once saved an API key on this PC: with an account sign-in it must not be billed.
     process.env.ANTHROPIC_API_KEY = 'sk-ant-e2e-should-not-be-used';
+    // ...and Claude Code was once pointed at OpenRouter's free model (env and settings.json).
+    process.env.ANTHROPIC_BASE_URL = 'https://openrouter.ai/api';
+    process.env.ANTHROPIC_MODEL = 'openrouter/free';
 
     // Claude Code signed in once on the PC with a Claude account (`claude auth login`), not an API key.
     const claudeConfig = path.join(tempRoot, 'claude-config');
@@ -87,6 +92,7 @@ test.describe.serial('AI CLIs use the sign-in already on the PC (no Claude CLI i
       path.join(claudeConfig, '.credentials.json'),
       JSON.stringify({ claudeAiOauth: { accessToken: 'e2e-access', refreshToken: 'e2e-refresh', subscriptionType: 'pro' } }),
     );
+    fs.writeFileSync(path.join(claudeConfig, 'settings.json'), JSON.stringify({ model: 'openrouter/free' }));
     process.env.CLAUDE_CONFIG_DIR = claudeConfig;
 
     host = await startHostCompanionServer(
@@ -154,6 +160,7 @@ test.describe.serial('AI CLIs use the sign-in already on the PC (no Claude CLI i
     await expect(phone.getByText(/CLAUDE_STAND_IN_REPLY to "hi"/).last()).toBeVisible({ timeout: 30_000 });
     await expect(phone.getByText(/using Claude account/).last()).toBeVisible();
     await expect(phone.getByText(/billed to API key/)).toHaveCount(0);
+    await expect(phone.getByText(/issue with the selected model/)).toHaveCount(0);
     await phone.screenshot({ path: path.join(SHOTS, '10-claude-hi.png') });
   });
 

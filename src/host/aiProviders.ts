@@ -250,6 +250,60 @@ export function hasClaudeAccountLoginOnPc(): boolean {
   }
 }
 
+/** Set when `claude auth status` reported a Claude account sign-in (Mac keeps it in the Keychain). */
+let claudeAccountLoginReported = false;
+
+/** Env settings that send Claude Code to an API key or another provider instead of the account. */
+const CLAUDE_PROVIDER_ENV = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_MODEL',
+  'ANTHROPIC_SMALL_FAST_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'CLAUDE_CODE_USE_BEDROCK',
+  'CLAUDE_CODE_USE_VERTEX',
+];
+
+/** True for model names Claude Code accepts with a Claude account (aliases or claude-* ids). */
+export function isClaudeAccountModel(model: string): boolean {
+  return /^(default|best|sonnet|opus|haiku|opusplan|sonnet\[1m\]|opus\[1m\]|claude-[\w.\-\[\]]+)$/i.test(model.trim());
+}
+
+/** The model Claude Code's user settings pick, if any (~/.claude/settings.json "model"). */
+function claudeSettingsModel(): string | null {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(path.join(claudeConfigDir(), 'settings.json'), 'utf8'));
+    return typeof parsed?.model === 'string' && parsed.model.trim() ? parsed.model.trim() : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * How a phone prompt should run Claude Code. With a Claude account signed in on the PC, prompts
+ * use that account: API keys and other-provider settings (e.g. an OpenRouter base URL and model)
+ * are left out, and a non-Claude model from settings.json is replaced with Sonnet. This applies
+ * only to runs started from the phone; nothing on the PC is changed.
+ * LAZY_TERMINAL_CLAUDE_KEEP_PC_PROVIDER=1 keeps the PC's own provider settings instead.
+ */
+export function claudeAccountRunPlan(envOverrides?: Record<string, string>): {
+  useAccount: boolean;
+  dropEnv: string[];
+  modelArgs: string[];
+} {
+  const keep = process.env.LAZY_TERMINAL_CLAUDE_KEEP_PC_PROVIDER === '1';
+  const account = hasClaudeAccountLoginOnPc() || claudeAccountLoginReported;
+  if (keep || !account || envOverrides?.ANTHROPIC_API_KEY) return { useAccount: false, dropEnv: [], modelArgs: [] };
+  const envModel = (process.env.ANTHROPIC_MODEL || '').trim();
+  const settingsModel = claudeSettingsModel();
+  const configured = settingsModel || '';
+  const needsModel = (envModel && !isClaudeAccountModel(envModel) && !configured) || (configured && !isClaudeAccountModel(configured));
+  return { useAccount: true, dropEnv: CLAUDE_PROVIDER_ENV, modelArgs: needsModel ? ['--model', 'sonnet'] : [] };
+}
+
 /**
  * What prompts sent from the phone showed about each CLI's sign-in on this PC: a prompt that
  * got an answer proves the PC's sign-in works; an auth error proves it doesn't. Used for CLIs
@@ -322,6 +376,7 @@ export function inspectProviderAuth(
       const parsed = JSON.parse(trimmed);
       if (parsed && parsed.loggedIn === true) {
         const method = typeof parsed.authMethod === 'string' ? parsed.authMethod : 'login';
+        if (/claude\.ai|oauth|subscription/i.test(method)) claudeAccountLoginReported = true;
         return {
           authStatus: 'authenticated',
           authDetail: `Signed in on this PC (${method})`,
@@ -626,12 +681,14 @@ async function runClaudePromptTurn(
   opts: ExecuteAiProviderTurnOptions,
   prompt: string,
 ): Promise<ExecuteAiProviderTurnResult> {
+  const plan = claudeAccountRunPlan(opts.envOverrides);
   const cliArgs = [
     '-p',
     prompt,
     '--output-format',
     'stream-json',
     '--verbose',
+    ...plan.modelArgs,
     // Print mode cannot show approval prompts on the phone, so without a permission mode every
     // file edit is silently refused. acceptEdits lets Claude edit files in the workspace while
     // shell commands still need approval. Override with LAZY_TERMINAL_CLAUDE_PERMISSION_MODE.
@@ -641,11 +698,9 @@ async function runClaudePromptTurn(
   ];
   const spec = resolveWindowsExecutableSpawn(opts.executablePath, cliArgs);
   const env = withSpecEnv(spec, buildSafeChildEnv(opts.augmentedPath, opts.envOverrides));
-  // With an API key in the environment Claude Code bills the API instead of using the Claude
-  // account signed in on the PC. When the PC has an account sign-in, use that: no API billing.
-  if (hasClaudeAccountLoginOnPc() && !opts.envOverrides?.ANTHROPIC_API_KEY) {
-    delete env.ANTHROPIC_API_KEY;
-  }
+  // With an API key or another provider in the environment Claude Code bills that instead of the
+  // Claude account signed in on the PC. When the PC has an account sign-in, use the account.
+  for (const key of plan.dropEnv) delete env[key];
 
   return new Promise<ExecuteAiProviderTurnResult>((resolve) => {
     const child = spawn(spec.command, spec.args, {

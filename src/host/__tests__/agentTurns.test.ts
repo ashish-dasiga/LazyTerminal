@@ -142,14 +142,14 @@ describe('AI agent turns (Codex JSONL, Antigravity JSON) with stand-in CLIs', ()
   });
 
   it('Claude: an account sign-in on the PC counts as signed in, and wins over an API key', async () => {
-    const prev = { dir: process.env.CLAUDE_CONFIG_DIR, key: process.env.ANTHROPIC_API_KEY };
+    const prev = { dir: process.env.CLAUDE_CONFIG_DIR, key: process.env.ANTHROPIC_API_KEY, base: process.env.ANTHROPIC_BASE_URL };
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lt-claude-cfg-'));
     try {
       process.env.CLAUDE_CONFIG_DIR = dir;
       process.env.ANTHROPIC_API_KEY = 'sk-ant-unit-test';
       const claude = writeFakeCli(
         'claude-env',
-        `const r = 'key=' + (process.env.ANTHROPIC_API_KEY ? 'set' : 'unset');
+        `const r = 'key=' + (process.env.ANTHROPIC_API_KEY ? 'set' : 'unset') + ' base=' + (process.env.ANTHROPIC_BASE_URL || 'none') + ' args=' + process.argv.slice(2).join(' ');
          process.stdout.write(JSON.stringify({ type: 'assistant', session_id: 's', message: { content: [{ type: 'text', text: r }] } }) + '\\n');`,
       );
       // No account sign-in yet: the API key the person configured is used.
@@ -164,11 +164,26 @@ describe('AI agent turns (Codex JSONL, Antigravity JSON) with stand-in CLIs', ()
       assert.match(auth.authDetail || '', /Claude account/);
       out = await run('claude', claude, 'hi');
       assert.match(out.lines.map((l) => l.content).join('\n'), /key=unset/);
+      assert.doesNotMatch(out.lines.map((l) => l.content).join('\n'), /--model/);
+
+      // Claude Code pointed at OpenRouter on the PC: phone runs still use the Claude account.
+      process.env.ANTHROPIC_BASE_URL = 'https://openrouter.ai/api';
+      fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ model: 'openrouter/free' }));
+      out = await run('claude', claude, 'hi');
+      const text = out.lines.map((l) => l.content).join('\n');
+      assert.match(text, /base=none/);
+      assert.match(text, /--model sonnet/);
+      // A Claude model in settings is left alone.
+      fs.writeFileSync(path.join(dir, 'settings.json'), JSON.stringify({ model: 'opus' }));
+      out = await run('claude', claude, 'hi');
+      assert.doesNotMatch(out.lines.map((l) => l.content).join('\n'), /--model/);
     } finally {
       if (prev.dir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
       else process.env.CLAUDE_CONFIG_DIR = prev.dir;
       if (prev.key === undefined) delete process.env.ANTHROPIC_API_KEY;
       else process.env.ANTHROPIC_API_KEY = prev.key;
+      if (prev.base === undefined) delete process.env.ANTHROPIC_BASE_URL;
+      else process.env.ANTHROPIC_BASE_URL = prev.base;
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });

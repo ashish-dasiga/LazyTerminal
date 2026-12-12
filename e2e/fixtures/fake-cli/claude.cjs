@@ -61,8 +61,22 @@ if (p >= 0) {
     process.exit(1);
   }
   const files = fs.readdirSync(process.cwd()).filter((f) => !f.startsWith('.')).sort();
-  // The real CLI bills the API key when one is in the environment, even with an account sign-in.
-  const billing = process.env.ANTHROPIC_API_KEY ? 'billed to API key' : 'using Claude account';
+  // Like the real CLI: --model, else settings.json "model", else ANTHROPIC_MODEL. A model that isn't
+  // a Claude model (e.g. an OpenRouter one) fails with a Claude account.
+  const mi = args.indexOf('--model');
+  let settingsModel = '';
+  try {
+    settingsModel = JSON.parse(fs.readFileSync(path.join(configDir, 'settings.json'), 'utf8')).model || '';
+  } catch {}
+  const model = (mi >= 0 && args[mi + 1]) || settingsModel || process.env.ANTHROPIC_MODEL || 'default';
+  if (!/^(default|sonnet|opus|haiku|claude-)/i.test(model)) {
+    const msg = `There's an issue with the selected model (${model}). It may not exist or you may not have access to it. Run --model to pick a different model.`;
+    emit({ type: 'assistant', session_id: sessionId, error: 'invalid_request', message: { content: [{ type: 'text', text: msg }] } });
+    emit({ type: 'result', is_error: true, session_id: sessionId, result: msg });
+    process.exit(1);
+  }
+  // The real CLI bills the API key (or another provider's base URL) when set, even with an account sign-in.
+  const billing = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_BASE_URL ? 'billed to API key' : 'using Claude account';
   const reply = `CLAUDE_STAND_IN_REPLY to "${prompt}" in ${path.basename(process.cwd())} (${files.join(', ')}) [${billing}]`;
   emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'text', text: reply }] } });
   emit({ type: 'result', is_error: false, session_id: sessionId, result: reply });
