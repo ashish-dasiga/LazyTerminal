@@ -18,7 +18,7 @@ const SHOTS = path.resolve(process.cwd(), 'test-results', 'e2e-screens');
 const FAKE_CLI_SRC = path.resolve(process.cwd(), 'e2e', 'fixtures', 'fake-cli');
 const isWindows = process.platform === 'win32';
 
-test.describe.serial('AI CLIs use the sign-in already on the PC (only the desktop apps signed in)', () => {
+test.describe.serial('AI CLIs use the sign-in already on the PC (no Claude CLI installed, only the desktop app copy)', () => {
   let host: RunningHostServer;
   let baseUrl = '';
   let tempRoot = '';
@@ -59,7 +59,8 @@ test.describe.serial('AI CLIs use the sign-in already on the PC (only the deskto
     // No Claude Code CLI installed: only the Claude desktop app's own copy, in its versioned folder.
     desktopClaudeDir = path.join(tempRoot, 'Claude', 'claude-code');
     installFake('claude', path.join(desktopClaudeDir, '2.1.9'));
-    installFake('claude', path.join(desktopClaudeDir, '2.1.308'));
+    // Newest copy one folder deeper, like the Microsoft Store app (<version>\\<hash>\\claude.exe).
+    installFake('claude', path.join(desktopClaudeDir, '2.1.308', 'a1b2c3'));
 
     for (const k of ENV_KEYS) saved[k] = process.env[k];
     const pathKey = isWindows && process.env.Path !== undefined ? 'Path' : 'PATH';
@@ -79,7 +80,7 @@ test.describe.serial('AI CLIs use the sign-in already on the PC (only the deskto
     // Someone once saved an API key on this PC: with an account sign-in it must not be billed.
     process.env.ANTHROPIC_API_KEY = 'sk-ant-e2e-should-not-be-used';
 
-    // Signed in to the Claude desktop app, which shares its sign-in with Claude Code via ~/.claude.
+    // Claude Code signed in once on the PC with a Claude account (`claude auth login`), not an API key.
     const claudeConfig = path.join(tempRoot, 'claude-config');
     fs.mkdirSync(claudeConfig);
     fs.writeFileSync(

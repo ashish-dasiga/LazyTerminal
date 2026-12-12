@@ -170,11 +170,24 @@ function compareVersionsDesc(a: string, b: string): number {
   return 0;
 }
 
+function storeClaudeCodeRoots(localAppData: string): string[] {
+  const base = path.join(localAppData, 'Claude-Data');
+  try {
+    return fs
+      .readdirSync(base, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && /^claude/i.test(d.name))
+      .map((d) => path.join(base, d.name, 'claude-code'));
+  } catch {
+    return [];
+  }
+}
+
 /**
  * Claude Code that came with the Claude desktop app. The app keeps its own copy in a versioned
  * folder (Windows: %APPDATA%\Claude\claude-code\<version>\claude.exe; Mac: ~/Library/Application
- * Support/Claude/claude-code/<version>/...) and shares its sign-in with it through ~/.claude, so
- * a PC with only the desktop app signed in can still run Claude Code for the phone.
+ * Support/Claude/claude-code/<version>/...; Microsoft Store: %LOCALAPPDATA%\Claude-Data\claude_*\
+ * claude-code\<version>\<hash>\claude.exe). Using it means no separate CLI install. It still needs
+ * its own Claude Code sign-in (~/.claude): the desktop app does not share its own sign-in.
  */
 export function findClaudeDesktopBundledCli(): string | null {
   const home = os.homedir();
@@ -184,6 +197,8 @@ export function findClaudeDesktopBundledCli(): string | null {
       ? [
           path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude-code'),
           path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Claude', 'claude-code'),
+          // Microsoft Store install: %LOCALAPPDATA%\Claude-Data\claude_<publisher>\claude-code
+          ...storeClaudeCodeRoots(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')),
         ]
       : process.platform === 'darwin'
         ? [path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code')]
@@ -210,11 +225,22 @@ export function findClaudeDesktopBundledCli(): string | null {
     }
     for (const version of versions) {
       const dir = path.join(root, version);
+      // Some installs add one more folder level (e.g. <version>\<hash>\claude.exe).
+      let nested: string[] = [];
+      try {
+        nested = fs
+          .readdirSync(dir, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && d.name !== 'bin' && !d.name.endsWith('.app'))
+          .map((d) => path.join(dir, d.name));
+      } catch {
+        nested = [];
+      }
       for (const name of names) {
         for (const candidate of [
           path.join(dir, name),
           path.join(dir, 'bin', name),
           path.join(dir, 'claude.app', 'Contents', 'MacOS', name),
+          ...nested.map((n) => path.join(n, name)),
         ]) {
           if (isRunnable(candidate)) return candidate;
         }
