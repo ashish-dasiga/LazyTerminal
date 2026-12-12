@@ -35,6 +35,7 @@ export function SourceControlScreen() {
   const [showBranchModal, setShowBranchModal] = useState(false);
   const [newBranchInput, setNewBranchInput] = useState('');
   const [gitError, setGitError] = useState<string | null>(null);
+  const [gitNotice, setGitNotice] = useState<string | null>(null);
   const [activeDiff, setActiveDiff] = useState<{ file: string; content: string } | null>(null);
   const [isLoadingDiff, setIsLoadingDiff] = useState(false);
   const [branches, setBranches] = useState<string[]>([]);
@@ -73,10 +74,11 @@ export function SourceControlScreen() {
     try {
       const gitSvc = getBackendAdapter().git;
       await gitSvc.stageFiles(['.'], activeProject.path);
-      await gitSvc.commit({
+      const committed = await gitSvc.commit({
         projectPath: activeProject.path,
         message: commitMessage.trim(),
       });
+      setGitNotice(committed?.identityNote || null);
       setCommitMessage('');
       await refreshGitStatus();
     } catch (err: unknown) {
@@ -242,12 +244,27 @@ export function SourceControlScreen() {
 
       {/* Git Error Banner */}
       {gitError && (
-        <div className="p-3 bg-red-950/80 border border-red-800/60 rounded-lg flex items-center justify-between text-xs font-mono text-red-200">
-          <div className="flex items-center gap-2 truncate">
-            <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
-            <span className="truncate">{gitError}</span>
+        <div
+          className="p-3 bg-red-950/80 border border-red-800/60 rounded-lg flex items-start justify-between gap-2 text-xs font-mono text-red-200"
+          data-testid="git-error"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+            <span className="break-words whitespace-pre-wrap line-clamp-6">{gitError}</span>
           </div>
           <button onClick={() => setGitError(null)} className="p-1 text-red-400 hover:text-white cursor-pointer">
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {gitNotice && (
+        <div
+          className="p-3 bg-blue-950/50 border border-blue-800/50 rounded-lg flex items-start justify-between gap-2 text-xs text-blue-100"
+          data-testid="git-notice"
+        >
+          <span className="break-words">{gitNotice}</span>
+          <button onClick={() => setGitNotice(null)} className="p-1 text-blue-300 hover:text-white cursor-pointer" aria-label="Dismiss">
             <X className="w-3.5 h-3.5" />
           </button>
         </div>

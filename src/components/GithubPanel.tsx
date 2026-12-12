@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { Download, ExternalLink, FolderOpen, Github, Loader2, LogIn, LogOut, Plus, RefreshCw } from 'lucide-react';
-import { apiRequest } from '../services/apiClient';
+import { AlertTriangle, Download, ExternalLink, FolderOpen, Github, Loader2, LogIn, LogOut, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { ApiError, apiRequest } from '../services/apiClient';
 import { useRelay } from '../context/RelayContext';
 
 interface GithubUser {
@@ -30,10 +30,14 @@ interface RepoSummary {
   private: boolean;
   description: string | null;
   htmlUrl: string;
+  canAdmin?: boolean;
 }
 
 const TOKEN_URL =
   'https://github.com/settings/tokens/new?scopes=repo&description=Lazy%20Terminal';
+/** GitHub's token page with "repo" and "delete_repo" already ticked. */
+const DELETE_TOKEN_URL =
+  'https://github.com/settings/tokens/new?scopes=repo,delete_repo&description=Lazy%20Terminal%20(delete%20repos)';
 
 /** Set after the person disconnects, so the panel doesn't quietly sign back in. */
 const NO_AUTO_SIGNIN = 'lazyTerminal.github.noAutoSignin';
@@ -66,6 +70,13 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
   const [cloning, setCloning] = useState<string | null>(null);
   const [cloned, setCloned] = useState<{ path: string; fullName: string } | null>(null);
   const [signinNote, setSigninNote] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<string | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState('');
+  const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [needsDeleteScope, setNeedsDeleteScope] = useState(false);
+  const [deleteToken, setDeleteToken] = useState('');
+  const [deletedRepo, setDeletedRepo] = useState<string | null>(null);
   const { selectWorkspacePath } = useRelay();
 
   const refresh = useCallback(async () => {
@@ -193,6 +204,87 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
       setError(err instanceof Error ? err.message : String(err));
     } finally {
       setCloning(null);
+    }
+  };
+
+  const startDelete = (fullName: string) => {
+    setDeleteTarget(fullName);
+    setDeleteConfirm('');
+    setDeleteError(null);
+    setNeedsDeleteScope(false);
+    setDeletedRepo(null);
+  };
+
+  const cancelDelete = () => {
+    setDeleteTarget(null);
+    setDeleteConfirm('');
+    setDeleteError(null);
+    setNeedsDeleteScope(false);
+  };
+
+  const deleteRepo = async () => {
+    if (!deleteTarget || deleteConfirm.trim() !== deleteTarget) return;
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await apiRequest<{ deleted: string }>('/api/v1/github/repos/delete', {
+        method: 'POST',
+        body: { repo: deleteTarget, confirm: deleteConfirm.trim() },
+        retries: 0,
+        timeoutMs: 30_000,
+      });
+      setDeletedRepo(res.deleted);
+      setRepos((prev) => (prev ? prev.filter((r) => r.fullName !== res.deleted) : prev));
+      setDeleteTarget(null);
+      setDeleteConfirm('');
+      loadRepos();
+    } catch (err) {
+      setNeedsDeleteScope(err instanceof ApiError && err.code === 'MISSING_DELETE_SCOPE');
+      setDeleteError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  // After `gh auth refresh -s delete_repo` on the PC, pick up the refreshed GitHub CLI sign-in.
+  const reloadPcSignin = async () => {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await apiRequest<GithubStatus & { source?: string }>('/api/v1/github/signin', {
+        method: 'POST',
+        body: { interactive: false },
+        retries: 0,
+        timeoutMs: 30_000,
+      });
+      setStatus(res);
+      setNeedsDeleteScope(false);
+      localStorage.removeItem(NO_AUTO_SIGNIN);
+      if (res.source) setSigninNote(`Signed in again with ${res.source} on your PC. Tap Delete again.`);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleting(false);
+    }
+  };
+
+  const applyDeleteToken = async () => {
+    setDeleting(true);
+    setDeleteError(null);
+    try {
+      const res = await apiRequest<GithubStatus>('/api/v1/github/token', {
+        method: 'POST',
+        body: { token: deleteToken },
+        retries: 0,
+      });
+      setStatus(res);
+      setDeleteToken('');
+      setNeedsDeleteScope(false);
+      localStorage.removeItem(NO_AUTO_SIGNIN);
+    } catch (err) {
+      setDeleteError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -392,12 +484,125 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
                       {cloning === r.fullName ? <Loader2 className="w-3 h-3 animate-spin" /> : <Download className="w-3 h-3" />}
                       Clone
                     </button>
+                    {r.canAdmin && (
+                      <button
+                        type="button"
+                        onClick={() => startDelete(r.fullName)}
+                        disabled={deleting}
+                        title={`Delete ${r.fullName} on GitHub`}
+                        aria-label={`Delete ${r.fullName}`}
+                        className="p-1.5 rounded text-zinc-500 hover:text-red-300 hover:bg-red-500/10 disabled:opacity-40 cursor-pointer"
+                        data-testid={`github-delete-${r.name}`}
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </li>
                 ))}
               </ul>
             </>
           )}
           {repos && repos.length === 0 && <p className="text-[11px] text-zinc-500">No repositories on this account yet.</p>}
+          {deleteTarget && (
+            <div
+              className="p-2.5 rounded-md bg-red-500/5 border border-red-500/40 space-y-2"
+              role="dialog"
+              aria-label={`Delete ${deleteTarget}`}
+              data-testid="github-delete-dialog"
+            >
+              <div className="flex items-center gap-1.5 text-[12px] font-semibold text-red-300">
+                <AlertTriangle className="w-3.5 h-3.5" /> Delete {deleteTarget}?
+              </div>
+              <p className="text-[11px] text-zinc-300 leading-relaxed">
+                This permanently deletes the repository on GitHub, with its issues, pull requests and settings. It
+                can't be undone. A copy already cloned on your PC is kept.
+              </p>
+              <label className="block text-[11px] text-zinc-400">
+                To confirm, type <span className="font-mono text-zinc-100 select-all">{deleteTarget}</span> below
+                <input
+                  value={deleteConfirm}
+                  onChange={(e) => setDeleteConfirm(e.target.value)}
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  className={`${input} mt-1 font-mono focus:border-red-500`}
+                  data-testid="github-delete-confirm-input"
+                />
+              </label>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={cancelDelete}
+                  className="flex-1 px-3 py-1.5 bg-[#232731] hover:bg-[#2b303b] rounded-md text-xs text-zinc-200 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={deleteRepo}
+                  disabled={deleting || deleteConfirm.trim() !== deleteTarget}
+                  className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 bg-red-600 hover:bg-red-500 disabled:opacity-40 disabled:cursor-not-allowed rounded-md text-xs text-white font-medium cursor-pointer"
+                  data-testid="github-delete-confirm"
+                >
+                  {deleting ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Trash2 className="w-3.5 h-3.5" />}
+                  Delete this repository
+                </button>
+              </div>
+              {deleteError && (
+                <p className="text-[11px] text-red-300" data-testid="github-delete-error">
+                  {deleteError}
+                </p>
+              )}
+              {needsDeleteScope && (
+                <div className="space-y-1.5" data-testid="github-delete-scope-help">
+                  <button
+                    type="button"
+                    onClick={reloadPcSignin}
+                    disabled={deleting}
+                    className="w-full px-3 py-1.5 bg-[#232731] hover:bg-[#2b303b] disabled:opacity-40 rounded-md text-[11px] text-zinc-100 cursor-pointer"
+                    data-testid="github-delete-reload-signin"
+                  >
+                    I ran the command on my PC: use its new sign-in
+                  </button>
+                  <p className="text-[10px] text-zinc-500">Or, without the PC:</p>
+                  <a
+                    href={DELETE_TOKEN_URL}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] text-blue-300 hover:underline"
+                  >
+                    Create a token that can delete repositories <ExternalLink className="w-3 h-3" />
+                  </a>
+                  <div className="flex gap-2">
+                    <input
+                      type="password"
+                      value={deleteToken}
+                      onChange={(e) => setDeleteToken(e.target.value)}
+                      placeholder="Paste the new token"
+                      autoComplete="off"
+                      className={input}
+                      data-testid="github-delete-token-input"
+                    />
+                    <button
+                      type="button"
+                      onClick={applyDeleteToken}
+                      disabled={deleting || deleteToken.trim().length < 20}
+                      className="px-3 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 rounded-md text-xs text-white cursor-pointer whitespace-nowrap"
+                      data-testid="github-delete-token-use"
+                    >
+                      Use it
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {deletedRepo && (
+            <p className="text-[11px] text-emerald-300" data-testid="github-deleted">
+              Deleted {deletedRepo} on GitHub.
+            </p>
+          )}
           {cloned && (
             <div className="p-2 rounded-md bg-emerald-500/10 border border-emerald-500/30 space-y-1" data-testid="github-cloned">
               <p className="text-[11px] text-emerald-300">

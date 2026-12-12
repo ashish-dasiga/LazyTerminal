@@ -39,6 +39,16 @@ export interface GithubRepoSummary {
   description: string | null;
   htmlUrl: string;
   updatedAt: string;
+  /** The signed-in account is an admin of this repository (only admins can delete it). */
+  canAdmin: boolean;
+}
+
+/** Thrown when the token is not allowed to delete repositories. */
+export class MissingDeleteScopeError extends Error {
+  code = 'MISSING_DELETE_SCOPE';
+  constructor(message: string) {
+    super(message);
+  }
 }
 
 function dataDir(): string {
@@ -108,6 +118,24 @@ async function githubRequest<T>(method: string, apiPath: string, token: string, 
     throw err;
   }
   return json as T;
+}
+
+/**
+ * A git author identity for the connected GitHub account, using GitHub's private noreply email
+ * (<id>+<login>@users.noreply.github.com) so commits link to the account without exposing an
+ * address. null when GitHub isn't connected.
+ */
+export async function getGithubCommitIdentity(): Promise<{ name: string; email: string } | null> {
+  const token = readToken();
+  if (!token) return null;
+  try {
+    const u = await githubRequest<any>('GET', '/user', token);
+    if (!u?.login) return null;
+    const email = u.id ? `${u.id}+${u.login}@users.noreply.github.com` : `${u.login}@users.noreply.github.com`;
+    return { name: u.name || u.login, email };
+  } catch {
+    return null;
+  }
 }
 
 export async function getGithubStatus(): Promise<{ connected: boolean; user: GithubUser | null; error?: string }> {
@@ -338,7 +366,78 @@ export async function listGithubRepos(): Promise<GithubRepoSummary[]> {
     description: r.description ?? null,
     htmlUrl: r.html_url,
     updatedAt: r.updated_at,
+    canAdmin: Boolean(r.permissions?.admin),
   }));
+}
+
+/**
+ * The OAuth scopes of a classic token or OAuth app token (GitHub CLI, Git Credential Manager),
+ * from GitHub's X-OAuth-Scopes header. null for fine-grained tokens, which have no scopes header.
+ */
+export async function getTokenScopes(token: string): Promise<string[] | null> {
+  const res = await fetch(`${API_BASE()}/user`, {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token}`,
+      'X-GitHub-Api-Version': '2022-11-28',
+      'User-Agent': 'LazyTerminal-PC-Host',
+    },
+    signal: AbortSignal.timeout(20_000),
+  });
+  const header = res.headers.get('x-oauth-scopes');
+  if (header === null) return null;
+  return header
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+const DELETE_SCOPE_HELP =
+  'Your GitHub sign-in is not allowed to delete repositories (GitHub keeps that separate, as the "delete_repo" permission). ' +
+  'To allow it: run "gh auth refresh -h github.com -s delete_repo" on the PC and sign in again here, ' +
+  'or create a token with the delete_repo box ticked and paste it.';
+
+/**
+ * Permanently delete a repository on GitHub. Like GitHub's own page, the person must type the
+ * full name (owner/name) to confirm. Needs admin rights on the repository and a token with the
+ * delete_repo scope (classic/OAuth) or "Administration: write" (fine-grained).
+ */
+export async function deleteGithubRepo(opts: { repo: string; confirm: string }): Promise<{ deleted: string }> {
+  const token = readToken();
+  if (!token) throw new Error('Connect GitHub first.');
+  const { owner, name } = parseRepoRef(opts.repo);
+  const fullName = `${owner}/${name}`;
+  if ((opts.confirm || '').trim() !== fullName) {
+    throw Object.assign(new Error(`To confirm, type the repository name exactly: ${fullName}`), { status: 400 });
+  }
+
+  let info: any;
+  try {
+    info = await githubRequest<any>('GET', `/repos/${owner}/${name}`, token);
+  } catch (err) {
+    if ((err as { status?: number }).status === 404) {
+      throw Object.assign(new Error(`${fullName} was not found on GitHub (already deleted, or no access).`), { status: 404 });
+    }
+    throw err;
+  }
+  if (info?.permissions && info.permissions.admin !== true) {
+    throw Object.assign(new Error(`Only an admin of ${fullName} can delete it, and this GitHub account is not one.`), {
+      status: 403,
+    });
+  }
+
+  const scopes = await getTokenScopes(token).catch(() => null);
+  if (scopes && !scopes.includes('delete_repo')) {
+    throw new MissingDeleteScopeError(DELETE_SCOPE_HELP);
+  }
+
+  try {
+    await githubRequest<void>('DELETE', `/repos/${owner}/${name}`, token);
+  } catch (err) {
+    if ((err as { status?: number }).status === 403) throw new MissingDeleteScopeError(DELETE_SCOPE_HELP);
+    throw err;
+  }
+  return { deleted: fullName };
 }
 
 /** "owner/name", https://github.com/owner/name(.git) or git@github.com:owner/name(.git). */
