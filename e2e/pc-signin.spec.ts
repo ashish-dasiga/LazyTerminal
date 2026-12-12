@@ -18,7 +18,7 @@ const SHOTS = path.resolve(process.cwd(), 'test-results', 'e2e-screens');
 const FAKE_CLI_SRC = path.resolve(process.cwd(), 'e2e', 'fixtures', 'fake-cli');
 const isWindows = process.platform === 'win32';
 
-test.describe.serial('AI CLIs use the sign-in already on the PC', () => {
+test.describe.serial('AI CLIs use the sign-in already on the PC (only the desktop apps signed in)', () => {
   let host: RunningHostServer;
   let baseUrl = '';
   let tempRoot = '';
@@ -35,7 +35,9 @@ test.describe.serial('AI CLIs use the sign-in already on the PC', () => {
     'LAZY_TERMINAL_HOST_IP',
     'CLAUDE_CONFIG_DIR',
     'AGY_STAND_IN_SIGNED_OUT',
+    'LAZY_TERMINAL_CLAUDE_DESKTOP_DIR',
   ];
+  let desktopClaudeDir = '';
 
   test.beforeAll(async ({ browser }) => {
     fs.mkdirSync(SHOTS, { recursive: true });
@@ -44,17 +46,32 @@ test.describe.serial('AI CLIs use the sign-in already on the PC', () => {
     fs.mkdirSync(project, { recursive: true });
     fs.writeFileSync(path.join(project, 'README.md'), '# my-app\n');
 
-    const fakeBin = path.join(tempRoot, 'bin');
-    fs.mkdirSync(fakeBin);
-    for (const name of ['claude', 'agy']) {
-      fs.copyFileSync(path.join(FAKE_CLI_SRC, `${name}.cjs`), path.join(fakeBin, `${name}.cjs`));
+    const installFake = (name: string, dir: string) => {
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(path.join(FAKE_CLI_SRC, `${name}.cjs`), path.join(dir, `${name}.cjs`));
       const launcher = isWindows ? `${name}.cmd` : name;
-      fs.copyFileSync(path.join(FAKE_CLI_SRC, launcher), path.join(fakeBin, launcher));
-      if (!isWindows) fs.chmodSync(path.join(fakeBin, launcher), 0o755);
-    }
+      fs.copyFileSync(path.join(FAKE_CLI_SRC, launcher), path.join(dir, launcher));
+      if (!isWindows) fs.chmodSync(path.join(dir, launcher), 0o755);
+    };
+    // Antigravity CLI installed normally (on PATH).
+    const fakeBin = path.join(tempRoot, 'bin');
+    installFake('agy', fakeBin);
+    // No Claude Code CLI installed: only the Claude desktop app's own copy, in its versioned folder.
+    desktopClaudeDir = path.join(tempRoot, 'Claude', 'claude-code');
+    installFake('claude', path.join(desktopClaudeDir, '2.1.9'));
+    installFake('claude', path.join(desktopClaudeDir, '2.1.308'));
+
     for (const k of ENV_KEYS) saved[k] = process.env[k];
     const pathKey = isWindows && process.env.Path !== undefined ? 'Path' : 'PATH';
-    process.env[pathKey] = `${fakeBin}${path.delimiter}${process.env[pathKey]}`;
+    // Keep any real `claude` on this machine out of the way (the stand-in launchers still need node).
+    const nodeDir = path.join(tempRoot, 'node-bin');
+    fs.mkdirSync(nodeDir);
+    if (!isWindows) fs.symlinkSync(process.execPath, path.join(nodeDir, 'node'));
+    const hasClaude = (dir: string) =>
+      ['claude', 'claude.exe', 'claude.cmd'].some((n) => fs.existsSync(path.join(dir, n)));
+    const kept = (process.env[pathKey] || '').split(path.delimiter).filter((d) => d && !hasClaude(d));
+    process.env[pathKey] = [fakeBin, nodeDir, ...kept].join(path.delimiter);
+    process.env.LAZY_TERMINAL_CLAUDE_DESKTOP_DIR = desktopClaudeDir;
     process.env.LAZY_TERMINAL_DATA_DIR = path.join(tempRoot, 'data');
     process.env.LAZY_TERMINAL_HOST_IP = '127.0.0.1';
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
@@ -62,7 +79,7 @@ test.describe.serial('AI CLIs use the sign-in already on the PC', () => {
     // Someone once saved an API key on this PC: with an account sign-in it must not be billed.
     process.env.ANTHROPIC_API_KEY = 'sk-ant-e2e-should-not-be-used';
 
-    // Claude Code signed in on the PC with a Claude account (what `claude` + /login leaves behind).
+    // Signed in to the Claude desktop app, which shares its sign-in with Claude Code via ~/.claude.
     const claudeConfig = path.join(tempRoot, 'claude-config');
     fs.mkdirSync(claudeConfig);
     fs.writeFileSync(
@@ -114,6 +131,9 @@ test.describe.serial('AI CLIs use the sign-in already on the PC', () => {
     await expect(phone.getByTestId('agent-status-claude')).toHaveText(/Signed in on PC/, { timeout: 30_000 });
     await expect(phone.getByTestId('pc-signin-claude')).toContainText('No API key or extra billing');
     await expect(phone.getByTestId('ai-signin-claude')).toHaveCount(0);
+    // Runs the Claude desktop app's own copy of Claude Code (newest version), no CLI install needed.
+    const claudeCard = phone.getByTestId('pc-signin-claude').locator('xpath=..');
+    await expect(claudeCard).toContainText(path.join('claude-code', '2.1.308'));
     // Antigravity can't be checked without a prompt: it is ready to use, with no sign-in form open.
     await expect(phone.getByTestId('agent-status-antigravity')).toHaveText(/Ready/);
     await expect(phone.getByTestId('pc-signin-antigravity')).toContainText('USES PC SIGN-IN');

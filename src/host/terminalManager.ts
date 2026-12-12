@@ -159,7 +159,80 @@ function macDefaultShell(): string | null {
   return findExecutableOnPath(['zsh', 'bash', 'sh']);
 }
 
+/** Compares version folder names like 2.1.308 numerically (newest first when used in sort). */
+function compareVersionsDesc(a: string, b: string): number {
+  const pa = a.split(/[.\-]/).map((n) => Number(n) || 0);
+  const pb = b.split(/[.\-]/).map((n) => Number(n) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const d = (pb[i] || 0) - (pa[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+/**
+ * Claude Code that came with the Claude desktop app. The app keeps its own copy in a versioned
+ * folder (Windows: %APPDATA%\Claude\claude-code\<version>\claude.exe; Mac: ~/Library/Application
+ * Support/Claude/claude-code/<version>/...) and shares its sign-in with it through ~/.claude, so
+ * a PC with only the desktop app signed in can still run Claude Code for the phone.
+ */
+export function findClaudeDesktopBundledCli(): string | null {
+  const home = os.homedir();
+  const roots = process.env.LAZY_TERMINAL_CLAUDE_DESKTOP_DIR
+    ? [process.env.LAZY_TERMINAL_CLAUDE_DESKTOP_DIR]
+    : process.platform === 'win32'
+      ? [
+          path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude-code'),
+          path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Claude', 'claude-code'),
+        ]
+      : process.platform === 'darwin'
+        ? [path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code')]
+        : [path.join(home, '.config', 'Claude', 'claude-code')];
+  const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
+  const isRunnable = (file: string) => {
+    try {
+      const st = fs.statSync(file);
+      return st.isFile() && (process.platform === 'win32' || (st.mode & 0o111) !== 0);
+    } catch {
+      return false;
+    }
+  };
+  for (const root of roots) {
+    let versions: string[] = [];
+    try {
+      versions = fs
+        .readdirSync(root, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && /^\d/.test(d.name))
+        .map((d) => d.name)
+        .sort(compareVersionsDesc);
+    } catch {
+      continue;
+    }
+    for (const version of versions) {
+      const dir = path.join(root, version);
+      for (const name of names) {
+        for (const candidate of [
+          path.join(dir, name),
+          path.join(dir, 'bin', name),
+          path.join(dir, 'claude.app', 'Contents', 'MacOS', name),
+        ]) {
+          if (isRunnable(candidate)) return candidate;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function findExecutableOnPath(binaryNames: string[]): string | null {
+  const found = findExecutableOnPathOnly(binaryNames);
+  if (found) return found;
+  // No CLI installed, but the desktop app brought its own copy: use that.
+  if (binaryNames.some((n) => /^claude(\.exe|\.cmd)?$/i.test(n))) return findClaudeDesktopBundledCli();
+  return null;
+}
+
+function findExecutableOnPathOnly(binaryNames: string[]): string | null {
   const pathEnv = buildAugmentedPathEnv();
   const pathDirs = pathEnv.split(path.delimiter).filter(Boolean);
   const pathExts =
