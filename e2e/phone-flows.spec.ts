@@ -148,6 +148,10 @@ test.describe.serial('Phone flows end to end', () => {
     await run('ls');
     await expect(phone.getByText(isWindows ? /Windows|Users/ : /^usr$/).last()).toBeVisible();
     await shot(phone, '03-terminal-whole-pc');
+    // Commands typed quickly show once each, with their output once (no echo/output duplicates).
+    await expect(phone.getByText('cd ..', { exact: true })).toHaveCount(1);
+    await expect(phone.getByText('HELLO_FROM_PHONE', { exact: true })).toHaveCount(1);
+    await expect(phone.getByText('my-app', { exact: true })).toHaveCount(1);
 
     // And back home.
     await run(`cd "${project}"`);

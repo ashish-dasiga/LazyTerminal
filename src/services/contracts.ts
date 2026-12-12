@@ -184,6 +184,8 @@ export interface ExecuteCommandResponse {
   queuedOffline?: boolean;
   workingDir?: string;
   lines: Array<{
+    /** Same id as the line streamed over SSE (host 1.0.4+), for de-duplication. */
+    id?: string;
     type: TerminalLine['type'];
     content: string;
     delay?: number;
