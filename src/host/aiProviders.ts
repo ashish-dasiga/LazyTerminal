@@ -227,6 +227,51 @@ function probeCommandOutput(
   };
 }
 
+/** Claude Code keeps its config (and, on Windows/Linux, its sign-in) here. */
+function claudeConfigDir(): string {
+  const custom = (process.env.CLAUDE_CONFIG_DIR || '').trim();
+  return custom || path.join(os.homedir(), '.claude');
+}
+
+/**
+ * True when Claude Code on this PC is signed in with a Claude account (Pro/Max/Team), read from
+ * its credentials file without running it. macOS keeps the sign-in in the Keychain instead, so
+ * there `claude auth status` decides. Never reads or returns the token itself.
+ */
+export function hasClaudeAccountLoginOnPc(): boolean {
+  try {
+    const file = path.join(claudeConfigDir(), '.credentials.json');
+    if (!fs.existsSync(file) || fs.statSync(file).size < 20 || fs.statSync(file).size > 1_000_000) return false;
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const oauth = parsed?.claudeAiOauth;
+    return Boolean(oauth && (oauth.refreshToken || oauth.accessToken));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What prompts sent from the phone showed about each CLI's sign-in on this PC: a prompt that
+ * got an answer proves the PC's sign-in works; an auth error proves it doesn't. Used for CLIs
+ * whose sign-in can't be read without running them (Antigravity keeps it in the OS keyring).
+ */
+const observedAuth = new Map<string, { ok: boolean; at: number }>();
+
+export function recordObservedAuth(providerId: string, ok: boolean): void {
+  observedAuth.set(providerId.toLowerCase(), { ok, at: Date.now() });
+}
+
+export function clearObservedAuth(providerId?: string): void {
+  if (providerId) observedAuth.delete(providerId.toLowerCase());
+  else observedAuth.clear();
+}
+
+const AUTH_FAILURE_RE =
+  /not logged in|please run \/login|authentication[ _](required|failed)|invalid api key|unauthori[sz]ed|\b401\b|sign.?in required|login required/i;
+
+/** Detail shown for a CLI that will use whatever sign-in the PC already has. */
+const USES_PC_SIGNIN = 'Uses the sign-in already on this PC. Send a prompt to start.';
+
 /**
  * Inspects real Windows authentication/configuration state for a CLI provider without exposing secrets.
  */
@@ -246,7 +291,22 @@ export function inspectProviderAuth(
   const home = os.homedir();
 
   if (normalized === 'claude') {
-    if (process.env.ANTHROPIC_API_KEY || process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+    // Signed in to Claude Code on the PC already: the phone uses that, no API key or billing.
+    if (hasClaudeAccountLoginOnPc()) {
+      return {
+        authStatus: 'authenticated',
+        authDetail: 'Signed in on this PC with your Claude account',
+        launchSupported: true,
+      };
+    }
+    if (process.env.CLAUDE_CODE_OAUTH_TOKEN) {
+      return {
+        authStatus: 'authenticated',
+        authDetail: 'Claude account token configured on this PC',
+        launchSupported: true,
+      };
+    }
+    if (process.env.ANTHROPIC_API_KEY) {
       return {
         authStatus: 'authenticated',
         authDetail: 'Environment credential configured',
@@ -254,7 +314,9 @@ export function inspectProviderAuth(
       };
     }
 
-    const probe = probeCommandOutput(executablePath, ['auth', 'status'], 4500);
+    // Claude Code can take several seconds to start on Windows (npm shim + Node), so give the
+    // check time instead of reporting "not signed in" when it is just slow.
+    const probe = probeCommandOutput(executablePath, ['auth', 'status'], 15_000);
     const trimmed = probe.stdout.trim();
     try {
       const parsed = JSON.parse(trimmed);
@@ -262,7 +324,7 @@ export function inspectProviderAuth(
         const method = typeof parsed.authMethod === 'string' ? parsed.authMethod : 'login';
         return {
           authStatus: 'authenticated',
-          authDetail: `Logged in (${method})`,
+          authDetail: `Signed in on this PC (${method})`,
           launchSupported: true,
         };
       }
@@ -279,9 +341,19 @@ export function inspectProviderAuth(
           launchSupported: true,
         };
       }
+      const seen = observedAuth.get('claude');
+      if (seen) {
+        return seen.ok
+          ? { authStatus: 'authenticated', authDetail: 'Signed in on this PC', launchSupported: true }
+          : {
+              authStatus: 'unauthenticated',
+              authDetail: 'Claude Code said it is not signed in on this PC. Sign in below, or run "claude" on the PC once.',
+              launchSupported: true,
+            };
+      }
       return {
         authStatus: 'unknown',
-        authDetail: 'Unable to verify Claude auth status non-interactively',
+        authDetail: USES_PC_SIGNIN,
         launchSupported: true,
       };
     }
@@ -343,7 +415,7 @@ export function inspectProviderAuth(
       if (fs.existsSync(codexAuthPath) && fs.statSync(codexAuthPath).size > 10) {
         return {
           authStatus: 'authenticated',
-          authDetail: 'Codex auth profile present (~/.codex)',
+          authDetail: 'Signed in on this PC (~/.codex)',
           launchSupported: true,
         };
       }
@@ -351,7 +423,7 @@ export function inspectProviderAuth(
       // Ignore
     }
 
-    const probe = probeCommandOutput(executablePath, ['login', 'status'], 4500);
+    const probe = probeCommandOutput(executablePath, ['login', 'status'], 15_000);
     const combined = `${probe.stdout}\n${probe.stderr}`;
     if (/logged in/i.test(combined) && !/not logged in/i.test(combined)) {
       return {
@@ -369,10 +441,21 @@ export function inspectProviderAuth(
   }
 
   if (normalized === 'antigravity' || normalized === 'agy') {
+    // agy keeps its Google sign-in in the OS keyring, so it is only known once a prompt has run.
+    const seen = observedAuth.get('antigravity');
+    if (seen?.ok) {
+      return { authStatus: 'authenticated', authDetail: 'Signed in on this PC with Google', launchSupported: true };
+    }
+    if (seen && !seen.ok) {
+      return {
+        authStatus: 'unauthenticated',
+        authDetail: 'Antigravity is not signed in on this PC. Run "agy" once on the PC and sign in with Google.',
+        launchSupported: true,
+      };
+    }
     return {
       authStatus: 'unknown',
-      authDetail:
-        'Antigravity CLI found. Its Google sign-in can only be checked by running it: if a prompt says "authentication required", run "agy" once on the PC and sign in.',
+      authDetail: USES_PC_SIGNIN,
       launchSupported: true,
     };
   }
@@ -558,6 +641,11 @@ async function runClaudePromptTurn(
   ];
   const spec = resolveWindowsExecutableSpawn(opts.executablePath, cliArgs);
   const env = withSpecEnv(spec, buildSafeChildEnv(opts.augmentedPath, opts.envOverrides));
+  // With an API key in the environment Claude Code bills the API instead of using the Claude
+  // account signed in on the PC. When the PC has an account sign-in, use that: no API billing.
+  if (hasClaudeAccountLoginOnPc() && !opts.envOverrides?.ANTHROPIC_API_KEY) {
+    delete env.ANTHROPIC_API_KEY;
+  }
 
   return new Promise<ExecuteAiProviderTurnResult>((resolve) => {
     const child = spawn(spec.command, spec.args, {
@@ -1198,14 +1286,37 @@ export async function executeAiProviderTurn(
     return runDirectArgsTurn(opts, parsed.args);
   }
 
+  // Learn from the turn whether the PC's sign-in works, so the phone stops (or starts) asking.
+  let sawAuthFailure = false;
+  let sawOutput = false;
+  const watched: ExecuteAiProviderTurnOptions = {
+    ...opts,
+    onLine: (type, content) => {
+      if (type === 'error' && AUTH_FAILURE_RE.test(content)) sawAuthFailure = true;
+      if (type === 'output' && content.trim()) {
+        if (AUTH_FAILURE_RE.test(content)) sawAuthFailure = true;
+        else sawOutput = true;
+      }
+      opts.onLine(type, content);
+    },
+  };
+
+  let result: ExecuteAiProviderTurnResult;
   switch (opts.providerId) {
     case 'claude':
-      return runClaudePromptTurn(opts, parsed.prompt);
+      result = await runClaudePromptTurn(watched, parsed.prompt);
+      break;
     case 'gemini':
-      return runGeminiPromptTurn(opts, parsed.prompt);
+      result = await runGeminiPromptTurn(watched, parsed.prompt);
+      break;
     case 'codex':
-      return runCodexPromptTurn(opts, parsed.prompt);
+      result = await runCodexPromptTurn(watched, parsed.prompt);
+      break;
     case 'antigravity':
-      return runAntigravityPromptTurn(opts, parsed.prompt);
+      result = await runAntigravityPromptTurn(watched, parsed.prompt);
+      break;
   }
+  if (sawAuthFailure) recordObservedAuth(opts.providerId, false);
+  else if (result.exitCode === 0 && sawOutput) recordObservedAuth(opts.providerId, true);
+  return result;
 }

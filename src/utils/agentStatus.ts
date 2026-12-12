@@ -14,10 +14,10 @@ export function describeAgentStatus(tool?: AiCliTool): { kind: AgentStatusKind; 
     return { kind: 'launch_failed', label: 'Launch failed', badgeClass: 'bg-rose-950/50 text-rose-300 border border-rose-800/40' };
   }
   if (tool.authStatus === 'authenticated') {
-    return { kind: 'ready', label: 'Signed in', badgeClass: 'bg-emerald-950/40 text-emerald-300 border border-emerald-800/40' };
+    return { kind: 'ready', label: 'Signed in on PC', badgeClass: 'bg-emerald-950/40 text-emerald-300 border border-emerald-800/40' };
   }
   if (tool.authStatus === 'unauthenticated') {
     return { kind: 'auth_required', label: 'Sign-in needed', badgeClass: 'bg-amber-950/60 text-amber-300 border border-amber-800/40' };
   }
-  return { kind: 'unverified', label: 'Installed', badgeClass: 'bg-zinc-800 text-zinc-300' };
+  return { kind: 'unverified', label: 'Ready', badgeClass: 'bg-zinc-800 text-zinc-300' };
 }

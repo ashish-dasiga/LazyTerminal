@@ -3,7 +3,14 @@ import assert from 'node:assert/strict';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { executeAiProviderTurn, resolveNodeRuntime, resolveWindowsExecutableSpawn } from '../aiProviders';
+import {
+  clearObservedAuth,
+  executeAiProviderTurn,
+  hasClaudeAccountLoginOnPc,
+  inspectProviderAuth,
+  resolveNodeRuntime,
+  resolveWindowsExecutableSpawn,
+} from '../aiProviders';
 import { PairingManager, buildPairingAppLink, buildPairingQrPayload, describeClientDevice } from '../pairingManager';
 import { renderPairLandingPage, resolvePairLanding } from '../pairLandingPage';
 import { loadHostConfig } from '../config';
@@ -37,7 +44,7 @@ describe('AI agent turns (Codex JSONL, Antigravity JSON) with stand-in CLIs', ()
   });
   after(() => fs.rmSync(dir, { recursive: true, force: true }));
 
-  const run = async (providerId: 'codex' | 'antigravity', exe: string, input: string, sessionId?: string) => {
+  const run = async (providerId: 'codex' | 'antigravity' | 'claude', exe: string, input: string, sessionId?: string) => {
     const lines: Array<{ type: string; content: string }> = [];
     const res = await executeAiProviderTurn({
       providerId,
@@ -120,6 +127,50 @@ describe('AI agent turns (Codex JSONL, Antigravity JSON) with stand-in CLIs', ()
     const { res, lines } = await run('antigravity', agy, 'hi');
     assert.notEqual(res.exitCode, 0);
     assert.ok(lines.some((l) => l.type === 'error' && /run "agy" once/.test(l.content)));
+  });
+
+  it('Antigravity: the PC sign-in is learned from prompts (ready -> signed in, or -> sign-in needed)', async () => {
+    clearObservedAuth();
+    const okAgy = writeFakeCli('agy-ok', `process.stdout.write(JSON.stringify({ conversation_id: 'c', response: 'hello' }));`);
+    assert.equal(inspectProviderAuth('antigravity', okAgy).authStatus, 'unknown');
+    await run('antigravity', okAgy, 'hi');
+    assert.equal(inspectProviderAuth('antigravity', okAgy).authStatus, 'authenticated');
+    const badAgy = writeFakeCli('agy-signed-out', `console.error('authentication required'); process.exit(1);`);
+    await run('antigravity', badAgy, 'hi');
+    assert.equal(inspectProviderAuth('antigravity', badAgy).authStatus, 'unauthenticated');
+    clearObservedAuth();
+  });
+
+  it('Claude: an account sign-in on the PC counts as signed in, and wins over an API key', async () => {
+    const prev = { dir: process.env.CLAUDE_CONFIG_DIR, key: process.env.ANTHROPIC_API_KEY };
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lt-claude-cfg-'));
+    try {
+      process.env.CLAUDE_CONFIG_DIR = dir;
+      process.env.ANTHROPIC_API_KEY = 'sk-ant-unit-test';
+      const claude = writeFakeCli(
+        'claude-env',
+        `const r = 'key=' + (process.env.ANTHROPIC_API_KEY ? 'set' : 'unset');
+         process.stdout.write(JSON.stringify({ type: 'assistant', session_id: 's', message: { content: [{ type: 'text', text: r }] } }) + '\\n');`,
+      );
+      // No account sign-in yet: the API key the person configured is used.
+      assert.equal(hasClaudeAccountLoginOnPc(), false);
+      let out = await run('claude', claude, 'hi');
+      assert.match(out.lines.map((l) => l.content).join('\n'), /key=set/);
+
+      fs.writeFileSync(path.join(dir, '.credentials.json'), JSON.stringify({ claudeAiOauth: { refreshToken: 'r' } }));
+      assert.equal(hasClaudeAccountLoginOnPc(), true);
+      const auth = inspectProviderAuth('claude', claude);
+      assert.equal(auth.authStatus, 'authenticated');
+      assert.match(auth.authDetail || '', /Claude account/);
+      out = await run('claude', claude, 'hi');
+      assert.match(out.lines.map((l) => l.content).join('\n'), /key=unset/);
+    } finally {
+      if (prev.dir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = prev.dir;
+      if (prev.key === undefined) delete process.env.ANTHROPIC_API_KEY;
+      else process.env.ANTHROPIC_API_KEY = prev.key;
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it('npm .cmd shims run under real Node, never the desktop app exe (no "Another instance" exit)', () => {

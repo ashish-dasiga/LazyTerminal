@@ -56,7 +56,7 @@ test.describe.serial('Phone flows end to end', () => {
     const launcher = isWindows ? 'claude.cmd' : 'claude';
     fs.copyFileSync(path.join(FAKE_CLI_SRC, launcher), path.join(fakeBin, launcher));
     if (!isWindows) fs.chmodSync(path.join(fakeBin, launcher), 0o755);
-    for (const k of ['PATH', 'Path', 'LAZY_TERMINAL_DATA_DIR', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'LAZY_TERMINAL_HOST_IP']) {
+    for (const k of ['PATH', 'Path', 'LAZY_TERMINAL_DATA_DIR', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'LAZY_TERMINAL_HOST_IP', 'CLAUDE_CONFIG_DIR']) {
       saved[k] = process.env[k];
     }
     const pathKey = isWindows && process.env.Path !== undefined ? 'Path' : 'PATH';
@@ -65,6 +65,8 @@ test.describe.serial('Phone flows end to end', () => {
     process.env.LAZY_TERMINAL_HOST_IP = '127.0.0.1';
     delete process.env.ANTHROPIC_API_KEY;
     delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    // This flow starts with Claude Code signed out on the PC (never the real ~/.claude).
+    process.env.CLAUDE_CONFIG_DIR = path.join(tempRoot, 'claude-config');
 
     // Default host settings: full PC access (no allowedRoots), starting in the project.
     host = await startHostCompanionServer(

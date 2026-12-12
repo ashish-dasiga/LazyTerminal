@@ -11,7 +11,10 @@ const path = require('path');
 
 const stateFile = path.join(__dirname, 'claude-signed-in.flag');
 const args = process.argv.slice(2);
-const signedIn = () => fs.existsSync(stateFile);
+// Like the real CLI on Windows/Linux, a Claude account sign-in lives in <config dir>/.credentials.json.
+const configDir = process.env.CLAUDE_CONFIG_DIR || path.join(require('os').homedir(), '.claude');
+const accountLogin = () => fs.existsSync(path.join(configDir, '.credentials.json'));
+const signedIn = () => fs.existsSync(stateFile) || accountLogin();
 
 if (args[0] === '--version') {
   console.log('2.1.0 (Claude Code) [e2e stand-in]');
@@ -58,7 +61,9 @@ if (p >= 0) {
     process.exit(1);
   }
   const files = fs.readdirSync(process.cwd()).filter((f) => !f.startsWith('.')).sort();
-  const reply = `CLAUDE_STAND_IN_REPLY to "${prompt}" in ${path.basename(process.cwd())} (${files.join(', ')})`;
+  // The real CLI bills the API key when one is in the environment, even with an account sign-in.
+  const billing = process.env.ANTHROPIC_API_KEY ? 'billed to API key' : 'using Claude account';
+  const reply = `CLAUDE_STAND_IN_REPLY to "${prompt}" in ${path.basename(process.cwd())} (${files.join(', ')}) [${billing}]`;
   emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'text', text: reply }] } });
   emit({ type: 'result', is_error: false, session_id: sessionId, result: reply });
   process.exit(0);

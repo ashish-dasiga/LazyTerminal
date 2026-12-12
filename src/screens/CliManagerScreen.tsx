@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { describeAgentStatus } from '../utils/agentStatus';
 import { useRelay } from '../context/RelayContext';
 import { AiCliTool } from '../types/relay';
@@ -32,11 +32,11 @@ const TOOL_PRICING: Record<string, { free: boolean; note: string; link?: { label
   },
   claude: {
     free: false,
-    note: 'Paid plan needed: Claude Code does not work on a free Claude account.',
+    note: 'Needs a Claude Pro or Max plan (Claude Code does not work on a free Claude account).',
   },
   codex: {
     free: false,
-    note: 'Paid plan needed: Codex CLI comes with ChatGPT Plus; API keys are billed.',
+    note: 'Needs a ChatGPT plan such as Plus (API keys are billed).',
   },
 };
 
@@ -62,6 +62,12 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
   const orderedTools = [...cliTools].sort(
     (a, b) => Number(!TOOL_PRICING[a.id]?.free) - Number(!TOOL_PRICING[b.id]?.free),
   );
+
+  // Sign-in state on the PC can change (signed in there, or a prompt just proved it works):
+  // check again whenever this screen opens.
+  useEffect(() => {
+    refreshCliTools().catch(() => {});
+  }, [refreshCliTools]);
 
   const handleRefreshCatalog = async () => {
     setIsRefreshing(true);
@@ -173,6 +179,8 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
             Boolean(tool.executablePath);
           const needsAuth = isInstalled && tool.authStatus === 'unauthenticated';
           const isAuthenticated = isInstalled && tool.authStatus === 'authenticated';
+          // Installed and not known to be signed out: it uses the sign-in already on the PC.
+          const usesPcSignIn = isInstalled && !needsAuth;
 
           return (
             <div
@@ -226,7 +234,23 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
               {/* Description */}
               <p className="text-xs text-zinc-400 leading-relaxed">{tool.description}</p>
 
-              {pricing && (
+              {usesPcSignIn && (
+                <div
+                  data-testid={`pc-signin-${tool.id}`}
+                  className="flex items-start gap-1.5 text-[11px] leading-relaxed text-emerald-300"
+                >
+                  <span className="shrink-0 px-1.5 rounded text-[10px] font-mono border bg-emerald-950/40 border-emerald-800/40">
+                    {isAuthenticated ? 'SIGNED IN ON PC' : 'USES PC SIGN-IN'}
+                  </span>
+                  <span>
+                    {isAuthenticated
+                      ? `Uses the ${tool.name} sign-in on your PC. No API key or extra billing.`
+                      : `Uses the ${tool.name} sign-in already on your PC. Just launch it and send a prompt.`}
+                  </span>
+                </div>
+              )}
+
+              {pricing && !usesPcSignIn && (
                 <div
                   data-testid={`pricing-${tool.id}`}
                   className={`flex items-start gap-1.5 text-[11px] leading-relaxed ${
@@ -279,8 +303,16 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
                 )}
               </div>
 
-              {isInstalled && !isAuthenticated && (
+              {needsAuth && (
                 <AiSignInPanel toolId={tool.id} toolName={tool.name} onChanged={refreshCliTools} />
+              )}
+              {usesPcSignIn && !isAuthenticated && (
+                <details className="text-[11px] text-zinc-400">
+                  <summary className="cursor-pointer select-none">Not signed in on the PC yet?</summary>
+                  <div className="pt-2">
+                    <AiSignInPanel toolId={tool.id} toolName={tool.name} onChanged={refreshCliTools} />
+                  </div>
+                </details>
               )}
 
               {/* Action Buttons */}
