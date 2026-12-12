@@ -348,6 +348,22 @@ gitRouter.post('/commit', async (req: Request, res: Response): Promise<void> => 
     }
 
     let identityNote: string | undefined;
+    // macOS git does not refuse to commit without user.email: it invents "user@host.local" from the
+    // Mac's name. So check for a configured author first and use the connected GitHub account.
+    const hasConfiguredEmail = await runGit(['config', '--get', 'user.email'], repoPath)
+      .then((r) => Boolean(r.stdout.trim()))
+      .catch(() => false);
+    if (!hasConfiguredEmail && !process.env.GIT_AUTHOR_EMAIL && !process.env.GIT_COMMITTER_EMAIL && !process.env.EMAIL) {
+      const identity = await getGithubCommitIdentity();
+      if (identity) {
+        const hasConfiguredName = await runGit(['config', '--get', 'user.name'], repoPath)
+          .then((r) => Boolean(r.stdout.trim()))
+          .catch(() => false);
+        if (!hasConfiguredName) await runGit(['config', 'user.name', identity.name], repoPath);
+        await runGit(['config', 'user.email', identity.email], repoPath);
+        identityNote = `Git had no author set, so this repository now commits as ${identity.name} <${identity.email}> (your GitHub account).`;
+      }
+    }
     try {
       await runGit(args, repoPath);
     } catch (commitErr) {
