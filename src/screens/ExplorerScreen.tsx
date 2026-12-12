@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useRelay } from '../context/RelayContext';
 import { ProjectFile } from '../types/relay';
+import { CodeEditor, CodeView, languageName } from '../components/CodeEditor';
 import {
   Folder,
   FileText,
@@ -391,31 +392,34 @@ export function ExplorerScreen() {
               </div>
             </div>
 
-            {/* Editor Textarea / Viewer */}
-            <div className="flex-1 p-3 overflow-y-auto font-mono text-xs leading-relaxed bg-[#111318]">
+            {/* Editor / Viewer */}
+            <div className="flex-1 overflow-auto bg-[#111318]">
               {isEditing ? (
-                <textarea
+                <CodeEditor
                   value={editingContent}
-                  onChange={(e) => handleEditorChange(e.target.value)}
-                  data-testid="explorer-editor-textarea"
-                  className="w-full h-full min-h-[300px] bg-transparent text-zinc-200 outline-none resize-none font-mono selection:bg-blue-600/30"
-                  spellCheck="false"
-                  placeholder="Enter file contents..."
+                  onChange={handleEditorChange}
+                  fileName={activeFile.name}
+                  testId="explorer-editor-textarea"
+                  onSave={handleSaveFile}
                 />
               ) : (
-                <pre
-                  data-testid="explorer-file-viewer"
-                  className="text-zinc-300 whitespace-pre-wrap font-mono"
-                >
-                  {editingContent !== '' ? editingContent : (activeFile.content || '// Empty file')}
-                </pre>
+                <CodeView
+                  content={editingContent !== '' ? editingContent : (activeFile.content || '')}
+                  fileName={activeFile.name}
+                  testId="explorer-file-viewer"
+                />
               )}
             </div>
 
-            {/* Editor Footer Status */}
-            <div className="px-3 py-1 bg-[#14161c] border-t border-[#23262f] text-[10.5px] font-mono text-zinc-500 flex items-center justify-between shrink-0">
-              <span className="truncate max-w-[220px]">{activeFile.path}</span>
-              <span>UTF-8 | {isCurrentFileUnsaved ? 'Unsaved edits' : activeFile.size || 'Saved'}</span>
+            {/* Status bar, VS Code style */}
+            <div className="px-3 h-6 bg-[#007acc] text-[11px] text-white flex items-center justify-between gap-3 shrink-0">
+              <span className="truncate min-w-0">{activeFile.path}</span>
+              <span className="flex items-center gap-3 shrink-0">
+                <span>{isCurrentFileUnsaved ? '● Unsaved' : 'Saved'}</span>
+                <span>Ln {(editingContent || activeFile.content || '').split('\n').length}</span>
+                <span>UTF-8</span>
+                <span>{languageName(activeFile.name)}</span>
+              </span>
             </div>
           </div>
         ) : (

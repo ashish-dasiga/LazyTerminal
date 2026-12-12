@@ -54,12 +54,13 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await expect(page.locator('nav button[title="Terminal"]')).toBeVisible();
   });
 
-  test('2. Terminal Command Execution: Real PowerShell output streaming', async ({ page }) => {
+  test('2. Terminal Command Execution: real shell output streaming (PowerShell on Windows, bash elsewhere)', async ({ page }) => {
     await pairAndConnect(page);
 
     const termInput = page.locator('input[placeholder*="Run command"]');
     await expect(termInput).toBeVisible();
-    await termInput.fill('Get-ChildItem -Name');
+    // `ls` works in both PowerShell (alias of Get-ChildItem) and bash.
+    await termInput.fill('ls');
     await termInput.press('Enter');
 
     await expect(page.getByText('sample.txt').last()).toBeVisible({ timeout: 15_000 });
@@ -159,8 +160,11 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await termInput.press('Enter');
     await expect(page.getByText('Buffered locally (PC offline)').first()).toBeVisible();
 
-    // Clear sessionStorage to simulate cold tab reopen while keeping IndexedDB intact
-    await page.evaluate(() => window.sessionStorage.clear());
+    // Forget the pairing (as after a PC restart) while keeping IndexedDB intact
+    await page.evaluate(() => {
+      window.sessionStorage.clear();
+      window.localStorage.removeItem('lazy_terminal_session_token');
+    });
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Connect to Windows PC' })).toBeVisible();
 

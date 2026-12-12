@@ -8,6 +8,10 @@ import { startHostCompanionServer, RunningHostServer } from '../src/host/compani
 const SCREENSHOT_DIR = path.resolve(process.cwd(), 'test-results', 'repaired');
 
 test.describe.serial('Lazy Terminal — Real Windows Host & Mobile UI End-to-End Suite', () => {
+  // Acceptance run on a real Windows PC with Claude Code and Gemini CLI installed and signed in.
+  // CI covers the same flows cross-platform in phone-flows.spec.ts. Run with LT_REAL_PC=1.
+  test.skip(process.platform !== 'win32' || process.env.LT_REAL_PC !== '1', 'Needs a real Windows PC with AI CLIs (LT_REAL_PC=1)');
+
   let hostServer: RunningHostServer;
   let baseUrl = '';
   let tempRoot = '';
@@ -185,7 +189,7 @@ test.describe.serial('Lazy Terminal — Real Windows Host & Mobile UI End-to-End
 
     // Git screen cleanly reports Not a Git Repository without crashing
     await page.locator('nav button[title="Git"]').click();
-    await expect(page.getByText('Not a Git Repository')).toBeVisible();
+    await expect(page.getByText('Not a Git Repository', { exact: true })).toBeVisible();
     await expect(page.getByText(wsSpacesUnicode)).toBeVisible();
 
     // Select empty workspace and confirm clean empty state

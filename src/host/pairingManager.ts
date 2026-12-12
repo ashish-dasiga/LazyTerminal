@@ -21,6 +21,8 @@ export interface ActiveSessionRecord {
   clientPublicKey?: string;
   createdAt: number;
   lastSeenAt: number;
+  /** Last time the phone used the token. Kept when the phone goes away, so a reload stays paired. */
+  lastUsedAt?: number;
 }
 
 /** A phone counts as connected only while it keeps talking to the host (heartbeat every ~5s). */
@@ -231,7 +233,8 @@ export class PairingManager {
       return { state: 'disconnected', phones: [] };
     }
     for (const [token, sess] of this.activeSessions) {
-      if (now - sess.lastSeenAt > SESSION_IDLE_EXPIRY_MS) this.activeSessions.delete(token);
+      const lastUsed = Math.max(sess.lastSeenAt, sess.lastUsedAt ?? sess.createdAt);
+      if (now - lastUsed > SESSION_IDLE_EXPIRY_MS) this.activeSessions.delete(token);
     }
     const phones = Array.from(this.activeSessions.values())
       .filter((sess) => sess.lastSeenAt > 0 && now - sess.lastSeenAt <= PHONE_LIVE_WINDOW_MS)
@@ -253,6 +256,9 @@ export class PairingManager {
     const clean = (token || '').replace(/^Bearer\s+/i, '').trim();
     const session = this.activeSessions.get(clean);
     if (!session) return false;
+    // Away only hides the phone from the PC's "connected" list. The token stays valid so a
+    // page reload or an app coming back from the background resumes without re-pairing.
+    session.lastUsedAt = Math.max(session.lastUsedAt ?? 0, session.lastSeenAt);
     session.lastSeenAt = 0;
     return true;
   }

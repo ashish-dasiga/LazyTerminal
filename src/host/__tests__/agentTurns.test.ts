@@ -207,6 +207,18 @@ describe('Pairing QR payload and phone connection state', () => {
     assert.equal(pm.getConnectionSnapshot().state, 'disconnected');
   });
 
+  it('keeps a phone paired across a page reload (away beacon, then the PC screen polls)', () => {
+    const now = { t: Date.now() };
+    const pm = makeManager(now);
+    const res = pm.connectToHost({ pairingKey: pm.getCurrentKeyEnvelope().pairingKey });
+    assert.ok(res.success);
+    assert.ok(pm.markSessionAway(res.sessionToken)); // page unload sends the away beacon
+    now.t += 1_000;
+    assert.equal(pm.getConnectionSnapshot().state, 'disconnected'); // PC dashboard polls
+    assert.ok(pm.validateSessionToken(res.sessionToken), 'reloaded page resumes with its token');
+    assert.equal(pm.getConnectionSnapshot().state, 'connected');
+  });
+
   it('names the phone from its browser user agent', () => {
     assert.equal(
       describeClientDevice('Mozilla/5.0 (Linux; Android 14; Pixel 7 Build/UQ1A; wv) AppleWebKit/537.36'),
