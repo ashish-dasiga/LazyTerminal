@@ -20,10 +20,12 @@ import {
   cloneGithubRepo,
   connectGithub,
   createGithubRepo,
+  deleteGithubRepo,
   disconnectGithub,
   getGithubStatus,
   listGithubRepos,
   loadGithubToken,
+  MissingDeleteScopeError,
   signInWithLocalGithub,
 } from './githubConnector';
 import { validateSafePath } from '../server/fsSecurity';
@@ -81,6 +83,9 @@ export function createHostCompanion(
       ? [...customConfig.allowedRoots]
       : [...baseConfig.allowedRoots],
   };
+  // Where one-tap GitHub clones go: <starting folder>\GitHub (the user's home on a real PC).
+  // Fixed at startup so opening a project doesn't make the next clone land inside that project.
+  const githubCloneHome = path.join(config.defaultWorkspaceRoot, 'GitHub');
   const logger = createHostLogger({ silent: options?.silentLogger });
   const pairing = new PairingManager(config, logger, { nowFn: options?.nowFn });
   loadStoredApiKeys();
@@ -646,8 +651,26 @@ export function createHostCompanion(
     }
   });
 
+  // Permanently delete a repository on GitHub; the phone must send the typed full name.
+  router.post('/github/repos/delete', requireSessionAuth, async (req: Request, res: Response) => {
+    try {
+      const result = await deleteGithubRepo({
+        repo: String(req.body?.repo || ''),
+        confirm: String(req.body?.confirm || ''),
+      });
+      logger.info('Deleted GitHub repository', { repo: result.deleted });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof MissingDeleteScopeError) {
+        return res.status(403).json({ error: { code: err.code, message: err.message, retryable: false } });
+      }
+      const status = (err as { status?: number }).status;
+      ghError(res, status === 404 ? 404 : status === 403 ? 403 : 400, err instanceof Error ? err.message : String(err));
+    }
+  });
+
   const githubCloneParent = (requested: unknown): { ok: true; path: string } | { ok: false; message: string } => {
-    const raw = requested ? String(requested) : path.join(config.defaultWorkspaceRoot, 'GitHub');
+    const raw = requested ? String(requested) : githubCloneHome;
     const validation = validateSafePath(raw, undefined, config.allowedRoots);
     if (!validation.isValid || !validation.resolvedPath) {
       return { ok: false, message: validation.errorMessage || 'Folder is outside the allowed roots.' };

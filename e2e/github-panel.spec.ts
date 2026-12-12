@@ -14,7 +14,12 @@ import { startHostCompanionServer, RunningHostServer } from '../src/host/compani
  * GitHub itself is a local stand-in (REST API + bare repositories served over file://).
  */
 test.describe.serial('GitHub sign-in, clone and create from the phone', () => {
+  // Like Git Credential Manager's token: can push and create, but has no delete_repo scope.
   const TOKEN = 'gho_e2eTestToken0123456789abcdefABCDEF';
+  // A token made on GitHub's token page with delete_repo ticked.
+  const DELETE_TOKEN = 'ghp_e2eDeleteToken0123456789abcdefABCD';
+  const SCOPES: Record<string, string> = { [TOKEN]: 'gist, repo, workflow', [DELETE_TOKEN]: 'delete_repo, repo' };
+  const deleteCalls: string[] = [];
   let host: RunningHostServer;
   let api: http.Server;
   let baseUrl = '';
@@ -49,9 +54,27 @@ test.describe.serial('GitHub sign-in, clone and create from the phone', () => {
         res.writeHead(status, { 'content-type': 'application/json' });
         res.end(JSON.stringify(body));
       };
-      if (req.headers.authorization !== `Bearer ${TOKEN}`) return json(401, { message: 'Bad credentials' });
+      const token = String(req.headers.authorization || '').replace(/^Bearer /, '');
+      if (!SCOPES[token]) return json(401, { message: 'Bad credentials' });
       if (req.method === 'GET' && req.url === '/user') {
-        return json(200, { login: 'octo', name: 'Octo Cat', html_url: 'https://github.com/octo' });
+        // Like api.github.com: classic and OAuth tokens list their scopes in this header.
+        res.setHeader('x-oauth-scopes', SCOPES[token]);
+        return json(200, { id: 42, login: 'octo', name: 'Octo Cat', html_url: 'https://github.com/octo' });
+      }
+      const repoPath = req.url?.match(/^\/repos\/octo\/([A-Za-z0-9._-]+)$/);
+      if (repoPath && req.method === 'GET') {
+        if (!repos.includes(repoPath[1])) return json(404, { message: 'Not Found' });
+        return json(200, { full_name: `octo/${repoPath[1]}`, permissions: { admin: true, push: true, pull: true } });
+      }
+      if (repoPath && req.method === 'DELETE') {
+        deleteCalls.push(`${repoPath[1]} with ${SCOPES[token]}`);
+        if (!SCOPES[token].includes('delete_repo')) return json(403, { message: 'Must have admin rights to Repository.' });
+        const idx = repos.indexOf(repoPath[1]);
+        if (idx < 0) return json(404, { message: 'Not Found' });
+        repos.splice(idx, 1);
+        fs.rmSync(path.join(remotes, 'octo', `${repoPath[1]}.git`), { recursive: true, force: true });
+        res.writeHead(204);
+        return res.end();
       }
       if (req.method === 'GET' && req.url?.startsWith('/user/repos')) {
         return json(
@@ -64,6 +87,7 @@ test.describe.serial('GitHub sign-in, clone and create from the phone', () => {
             description: name === 'hello-world' ? 'My first repository' : null,
             html_url: `https://github.com/octo/${name}`,
             updated_at: '2026-12-08T00:00:00Z',
+            permissions: { admin: true, push: true, pull: true },
           })),
         );
       }
@@ -171,6 +195,96 @@ test.describe.serial('GitHub sign-in, clone and create from the phone', () => {
     if (shots) await phone.screenshot({ path: path.join(shots, 'github-signed-out.png'), fullPage: true });
     await phone.getByTestId('github-signin-pc').click();
     await expect(phone.getByTestId('github-login')).toHaveText('@octo', { timeout: 20_000 });
+    await context.close();
+  });
+  test('phone creates a repo, changes and pushes it, then deletes it by typing its name', async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 412, height: 900 } });
+    const phone = await context.newPage();
+    await phone.goto(`${baseUrl}/?view=mobile`);
+    await phone.getByLabel('Host PC Address').fill(baseUrl);
+    await phone.getByLabel('Pairing Code').fill(host.companion.pairing.getCurrentKeyEnvelope().pairingKey);
+    await phone.getByRole('button', { name: 'Connect to PC' }).click();
+    await expect(phone.getByTestId('terminal-prompt-line')).toBeVisible({ timeout: 15_000 });
+
+    // Create on GitHub and clone to the PC, then open it.
+    await phone.getByRole('button', { name: 'Git' }).click();
+    const panel = phone.getByTestId('github-panel');
+    await expect(panel.getByTestId('github-login')).toHaveText('@octo', { timeout: 20_000 });
+    await panel.getByTestId('github-repo-name').fill('delete-me');
+    await panel.getByTestId('github-create').click();
+    const clone = path.join(workspace, 'GitHub', 'delete-me');
+    await expect(panel.getByTestId('github-created')).toContainText(clone, { timeout: 30_000 });
+    await panel.getByTestId('github-open-created').click();
+    await expect(phone.locator('button[title^="Workspace:"]')).toHaveAttribute('title', /Workspace: delete-me/);
+
+    // Make a change in the editor, commit and push it from the Git tab.
+    await phone.locator('nav button[title="Explorer"]').click();
+    await phone.getByTestId('explorer-new-file-btn').click();
+    await phone.getByTestId('explorer-new-file-input').fill('notes.md');
+    await phone.getByTestId('explorer-create-file-submit').click();
+    await phone.getByTestId('explorer-edit-toggle-btn').click();
+    await phone.getByTestId('explorer-editor-textarea').fill('# Written on my phone\n');
+    await phone.getByTestId('explorer-save-btn').click();
+    await expect.poll(() => fs.existsSync(path.join(clone, 'notes.md')) && fs.readFileSync(path.join(clone, 'notes.md'), 'utf8')).toBe('# Written on my phone\n');
+
+    await phone.locator('nav button[title="Git"]').click();
+    await phone.getByPlaceholder(/Commit message/).fill('docs: notes from my phone');
+    await phone.getByRole('button', { name: /Stage All & Commit/ }).click();
+    await expect.poll(() => git(['-C', clone, 'log', '-1', '--pretty=%s']).trim()).toBe('docs: notes from my phone');
+    // This PC never set git user.name/email (only signed in to GitHub): the commit uses the
+    // GitHub account with its noreply email, and the phone says so.
+    expect(git(['-C', clone, 'log', '-1', '--pretty=%an <%ae>']).trim()).toBe('Octo Cat <42+octo@users.noreply.github.com>');
+    await expect(phone.getByTestId('git-notice')).toContainText('your GitHub account');
+    await phone.locator('button[title="Git push to origin"]').click();
+    const bare = path.join(remotes, 'octo', 'delete-me.git');
+    await expect.poll(() => git(['--git-dir', bare, 'log', '-1', '--pretty=%s', 'main']).trim(), { timeout: 30_000 }).toBe(
+      'docs: notes from my phone',
+    );
+
+    // Delete: the button stays disabled until the full name is typed, like on GitHub.
+    await expect(panel.getByTestId('github-repo-list')).toContainText('octo/delete-me');
+    await panel.getByTestId('github-delete-delete-me').click();
+    const dialog = panel.getByTestId('github-delete-dialog');
+    await expect(dialog).toContainText('permanently deletes');
+    const confirmBtn = dialog.getByTestId('github-delete-confirm');
+    await expect(confirmBtn).toBeDisabled();
+    await dialog.getByTestId('github-delete-confirm-input').fill('delete-me');
+    await expect(confirmBtn).toBeDisabled();
+    await dialog.getByTestId('github-delete-confirm-input').fill('octo/delete-me');
+    await expect(confirmBtn).toBeEnabled();
+    await dialog.scrollIntoViewIfNeeded();
+    if (shots) await phone.screenshot({ path: path.join(shots, 'github-delete-confirm.png') });
+
+    // The host checks the typed name too, not only the phone's button.
+    const sessionToken = await phone.evaluate(() => localStorage.getItem('lazy_terminal_session_token'));
+    const wrong = await fetch(`${baseUrl}/api/v1/github/repos/delete`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${sessionToken}` },
+      body: JSON.stringify({ repo: 'octo/delete-me', confirm: 'delete-me' }),
+    });
+    expect(wrong.status).toBe(400);
+    expect(deleteCalls).toEqual([]);
+
+    // The PC's Git Credential Manager sign-in can't delete repos: say how to allow it, delete nothing.
+    await confirmBtn.click();
+    await expect(dialog.getByTestId('github-delete-scope-help')).toBeVisible({ timeout: 15_000 });
+    await expect(dialog.getByTestId('github-delete-error')).toContainText('delete_repo');
+    expect(deleteCalls).toEqual([]);
+    expect(fs.existsSync(bare)).toBe(true);
+    if (shots) await phone.screenshot({ path: path.join(shots, 'github-delete-needs-permission.png') });
+
+    // With a token that has delete_repo, the same tap deletes it on GitHub.
+    await dialog.getByTestId('github-delete-token-input').fill(DELETE_TOKEN);
+    await dialog.getByTestId('github-delete-token-use').click();
+    await expect(dialog.getByTestId('github-delete-scope-help')).toHaveCount(0);
+    await confirmBtn.click();
+    await expect(panel.getByTestId('github-deleted')).toContainText('Deleted octo/delete-me', { timeout: 15_000 });
+    expect(deleteCalls).toEqual(['delete-me with delete_repo, repo']);
+    expect(fs.existsSync(bare)).toBe(false);
+    await expect(panel.getByTestId('github-repo-list')).not.toContainText('octo/delete-me');
+    // The clone on the PC is kept.
+    expect(fs.existsSync(path.join(clone, 'notes.md'))).toBe(true);
+    if (shots) await phone.screenshot({ path: path.join(shots, 'github-deleted.png') });
     await context.close();
   });
 });

@@ -343,6 +343,8 @@ export interface GitCommitResponse {
   commitHash: string;
   branch: string;
   summary: string;
+  /** Set when the host had to set this repository's git author from the GitHub account. */
+  identityNote?: string;
 }
 
 export interface GitPushPullResponse {

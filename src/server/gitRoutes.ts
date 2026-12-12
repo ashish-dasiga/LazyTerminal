@@ -3,6 +3,7 @@ import { execFile } from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import { validateSafePath, resolveWorkspaceProjectPath } from './fsSecurity';
+import { getGithubCommitIdentity } from '../host/githubConnector';
 import {
   GitCommitRequest,
   GitCommitResponse,
@@ -346,7 +347,28 @@ gitRouter.post('/commit', async (req: Request, res: Response): Promise<void> => 
       args.push('--amend');
     }
 
-    await runGit(args, repoPath);
+    let identityNote: string | undefined;
+    try {
+      await runGit(args, repoPath);
+    } catch (commitErr) {
+      const e = commitErr as Error & { stderr?: string };
+      // A PC that only ever signed in to GitHub (no `git config user.name`) can't commit yet.
+      // Use the connected GitHub account as this repository's author, then commit again.
+      if (!/Author identity unknown|Please tell me who you are|unable to auto-detect email/i.test(`${e.stderr || ''}${e.message}`)) {
+        throw commitErr;
+      }
+      const identity = await getGithubCommitIdentity();
+      if (!identity) {
+        throw Object.assign(new Error('Git needs your name and email before it can commit. Connect GitHub below, or run in the terminal: git config --global user.name "Your Name" and git config --global user.email you@example.com'), {
+          stderr: 'Author identity unknown',
+          friendly: true,
+        });
+      }
+      await runGit(['config', 'user.name', identity.name], repoPath);
+      await runGit(['config', 'user.email', identity.email], repoPath);
+      await runGit(args, repoPath);
+      identityNote = `Git had no author set, so this repository now commits as ${identity.name} <${identity.email}> (your GitHub account).`;
+    }
 
     const { stdout: commitHash } = await runGit(['rev-parse', '--short', 'HEAD'], repoPath);
     const { stdout: branch } = await runGit(['branch', '--show-current'], repoPath);
@@ -355,11 +377,16 @@ gitRouter.post('/commit', async (req: Request, res: Response): Promise<void> => 
       commitHash,
       branch: branch || 'HEAD',
       summary: message.trim(),
+      ...(identityNote ? { identityNote } : {}),
     };
 
     res.json(result);
   } catch (err: unknown) {
-    const error = err as Error & { stderr?: string; stdout?: string };
+    const error = err as Error & { stderr?: string; stdout?: string; friendly?: boolean };
+    if (error.friendly) {
+      res.status(400).json({ error: 'GIT_IDENTITY_MISSING', message: error.message });
+      return;
+    }
     const detail = `${error.stderr || ''}\n${error.stdout || ''}`.trim();
     if (/nothing to commit|no changes added to commit/i.test(detail)) {
       res.status(409).json({
