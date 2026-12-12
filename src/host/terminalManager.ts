@@ -66,7 +66,8 @@ const KNOWN_AI_CLIS: Record<string, KnownCliMeta> = {
 interface PendingCommandExecution {
   commandId: string;
   command: string;
-  lines: Array<{ type: TerminalLine['type']; content: string; delay?: number }>;
+  /** id matches the line streamed over SSE, so the phone can drop the duplicate. */
+  lines: Array<{ id?: string; type: TerminalLine['type']; content: string; delay?: number }>;
   stdoutRemainder: string;
   stderrRemainder: string;
   totalBytes: number;
@@ -627,15 +628,15 @@ export class TerminalSessionManager {
       if (!pending.truncated) {
         pending.truncated = true;
         const truncMsg = `[Output truncated at ${this.config.maxOutputBytes} bytes limit]`;
-        pending.lines.push({ type: 'error', content: truncMsg });
-        this.pushToSessionBuffer(state, 'error', truncMsg);
+        const truncLine = this.pushToSessionBuffer(state, 'error', truncMsg);
+        pending.lines.push({ id: truncLine.id, type: 'error', content: truncMsg });
       }
       return;
     }
 
     pending.totalBytes += byteLen;
-    pending.lines.push({ type: lineType, content: clean });
-    this.pushToSessionBuffer(state, lineType, clean);
+    const line = this.pushToSessionBuffer(state, lineType, clean);
+    pending.lines.push({ id: line.id, type: lineType, content: clean });
   }
 
   private pushToSessionBuffer(

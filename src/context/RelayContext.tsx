@@ -482,6 +482,8 @@ export function RelayProvider({ children }: { children: ReactNode }) {
 
   // Hydrate workspaces, persistent terminal sessions, CLI tools, and dev servers once authenticated
   const workspaceSelectionGenRef = useRef(0);
+  // Commands echoed locally whose host echo hasn't arrived yet, per terminal session.
+  const pendingEchoesRef = useRef(new Map<string, string[]>());
   const syncConnectedHostState = useCallback(async () => {
     const adapter = getBackendAdapter();
     if (adapter.isMock) return;
@@ -1661,6 +1663,10 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       // Real Windows Host Companion execution
       const adapter = getBackendAdapter();
       if (!adapter.isMock) {
+        const pending = pendingEchoesRef.current.get(activeSessionId) || [];
+        pending.push(trimmedCmd);
+        if (pending.length > 50) pending.shift();
+        pendingEchoesRef.current.set(activeSessionId, pending);
         try {
           const hostResult = await adapter.terminal.executeCommand({
             sessionId: activeSessionId,
@@ -1683,7 +1689,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
           }
 
           const outLines: TerminalLine[] = hostResult.lines.map((line, idx) => ({
-            id: `out-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
+            id: line.id || `out-${Date.now()}-${idx}-${Math.random().toString(36).substring(2, 6)}`,
             type: line.type,
             content: line.content,
             timestamp: new Date().toLocaleTimeString('en-US', { hour12: false }),
@@ -1692,19 +1698,23 @@ export function RelayProvider({ children }: { children: ReactNode }) {
           setSessions((prev) =>
             prev.map((s) => {
               if (s.id !== activeSessionId) return s;
-              // Deduplicate lines if live SSE already appended streamed lines for this command
+              // Drop lines the live SSE stream already showed. The host gives each line the same
+              // id in both places; older hosts don't, so fall back to matching streamed text.
+              const shownIds = new Set(s.buffer.map((b) => b.id));
+              const hostHasIds = hostResult.lines.some((l) => Boolean(l.id));
               const recentStreamed = new Set(
                 s.buffer
                   .filter((b) => b.isStreaming)
                   .map((b) => `${b.type}:${b.content}`),
               );
-              const nonDupOutLines =
-                recentStreamed.size > 0
-                  ? outLines.filter((ol) => !recentStreamed.has(`${ol.type}:${ol.content}`))
-                  : outLines;
-              const cleanedBuffer = s.buffer.map((b) =>
-                b.isStreaming ? { ...b, isStreaming: false } : b,
-              );
+              const nonDupOutLines = hostHasIds
+                ? outLines.filter((ol) => !shownIds.has(ol.id))
+                : recentStreamed.size > 0
+                ? outLines.filter((ol) => !recentStreamed.has(`${ol.type}:${ol.content}`))
+                : outLines;
+              const cleanedBuffer = hostHasIds
+                ? s.buffer
+                : s.buffer.map((b) => (b.isStreaming ? { ...b, isStreaming: false } : b));
               return {
                 ...s,
                 buffer: [...cleanedBuffer, ...nonDupOutLines],
@@ -1925,15 +1935,43 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         return;
       }
 
+      // The command echo is already appended locally on submit; don't render the host's copy
+      // twice. Match every command still waiting for its echo, not just the last one: commands
+      // typed quickly reach the host before the earlier echoes come back.
+      // When it arrives, move the local echo to where the host ran the command, so output stays
+      // under the command that produced it.
+      let replacesLocalEcho = false;
+      if (streamLine.type === 'input') {
+        const pending = pendingEchoesRef.current.get(activeSessionId) || [];
+        const idx = pending.indexOf(streamLine.content);
+        if (idx >= 0) {
+          pending.splice(idx, 1);
+          replacesLocalEcho = true;
+        }
+      }
+
       setSessions((prev) =>
         prev.map((s) => {
           if (s.id !== activeSessionId) return s;
           if (s.buffer.some((b) => b.id === streamLine.id)) return s;
-          // The command echo is already appended locally on submit; don't render the host's copy twice
-          if (streamLine.type === 'input') {
-            const lastInput = [...s.buffer].reverse().find((b) => b.type === 'input');
-            if (lastInput && lastInput.content === streamLine.content) return s;
+          if (replacesLocalEcho) {
+            const localIdx = s.buffer.findIndex(
+              (b) => b.type === 'input' && b.id.startsWith('in-') && b.content === streamLine.content,
+            );
+            if (localIdx >= 0) {
+              const local = s.buffer[localIdx];
+              return {
+                ...s,
+                buffer: [
+                  ...s.buffer.slice(0, localIdx),
+                  ...s.buffer.slice(localIdx + 1),
+                  { ...local, id: streamLine.id || `echo-${local.id}` },
+                ],
+              };
+            }
+            return s;
           }
+
           return {
             ...s,
             buffer: [

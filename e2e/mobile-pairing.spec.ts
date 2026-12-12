@@ -1,6 +1,8 @@
 import { test, expect } from '@playwright/test';
 
 test.describe('Mobile Pairing Screen — Redesign, Validation, and Real Backend Integration', () => {
+  // Uses relative URLs: needs a running host and PLAYWRIGHT_BASE_URL (CI starts one on :9871).
+  test.skip(!process.env.PLAYWRIGHT_BASE_URL, 'Set PLAYWRIGHT_BASE_URL to a running host');
 
   test.beforeEach(async ({ page }) => {
     // Reset local storage adapter mode if any

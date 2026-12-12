@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useRelay } from '../context/RelayContext';
 import { WorkspaceBrowseResponse } from '../services/contracts';
 import {
@@ -44,6 +44,9 @@ export function ProjectSwitchDrawer({
   const [isPickingNative, setIsPickingNative] = useState(false);
   const [workspaceError, setWorkspaceError] = useState<string | null>(null);
 
+  const customPathInputRef = useRef(customPathInput);
+  customPathInputRef.current = customPathInput;
+
   useEffect(() => {
     if (isOpen) {
       setWorkspaceError(null);
@@ -54,11 +57,15 @@ export function ProjectSwitchDrawer({
   const loadBrowseDirectory = async (dirPath?: string) => {
     setIsBrowsing(true);
     setWorkspaceError(null);
+    // Remember what was in the path box: if the person types a path while the listing loads,
+    // keep their path instead of overwriting it with the folder being browsed.
+    const inputAtStart = customPathInputRef.current;
     try {
       const data = await browseHostFolders(dirPath);
       setBrowseData(data);
       if (data.currentPath) {
-        setCustomPathInput(data.currentPath);
+        const next = data.currentPath;
+        setCustomPathInput((current) => (current === inputAtStart ? next : current));
       }
     } catch (err: unknown) {
       setWorkspaceError(

@@ -1,0 +1,86 @@
+name: E2E tests (Playwright)
+
+# Free: GitHub-hosted runners cost nothing for public repositories.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    name: E2E on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # Linux runs the host with bash; Windows runs it with PowerShell like a real PC.
+        os: [ubuntu-latest, windows-latest]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Type check
+        run: npm run lint
+
+      - name: Build phone app and download site
+        env:
+          VITE_GITHUB_REPO: ${{ github.repository }}
+        run: npm run build
+
+      - name: Unit tests
+        run: |
+          npm run test:deeksha
+          npm run test:shreya
+          # Host tests drive PowerShell, so they only run on Windows.
+          if [ "$RUNNER_OS" = "Windows" ]; then npm run test:host; fi
+
+      - name: Start a host on port 9871 for the pairing-screen spec
+        env:
+          LAZY_TERMINAL_DATA_DIR: ${{ runner.temp }}/lt-host-data
+        run: |
+          npx tsx src/host/companionServer.ts > "$RUNNER_TEMP/host.log" 2>&1 &
+          for i in $(seq 1 60); do
+            curl -sf http://127.0.0.1:9871/health > /dev/null && exit 0
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/host.log"
+          exit 1
+
+      - name: Run Playwright E2E suite
+        env:
+          PLAYWRIGHT_BASE_URL: http://127.0.0.1:9871
+          GITHUB_TOKEN: ${{ github.token }}
+        run: npx playwright test --trace retain-on-failure
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-screens-${{ matrix.os }}
+          path: |
+            test-results/e2e-screens/
+            test-results/playwright-artifacts/
+          if-no-files-found: ignore
+          retention-days: 14

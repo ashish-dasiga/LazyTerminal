@@ -54,12 +54,13 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await expect(page.locator('nav button[title="Terminal"]')).toBeVisible();
   });
 
-  test('2. Terminal Command Execution: Real PowerShell output streaming', async ({ page }) => {
+  test('2. Terminal Command Execution: real shell output streaming (PowerShell on Windows, bash elsewhere)', async ({ page }) => {
     await pairAndConnect(page);
 
     const termInput = page.locator('input[placeholder*="Run command"]');
     await expect(termInput).toBeVisible();
-    await termInput.fill('Get-ChildItem -Name');
+    // `ls` works in both PowerShell (alias of Get-ChildItem) and bash.
+    await termInput.fill('ls');
     await termInput.press('Enter');
 
     await expect(page.getByText('sample.txt').last()).toBeVisible({ timeout: 15_000 });
@@ -137,6 +138,8 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await page.goto(`${baseUrl}/`);
     await expect(page.getByText(/Lazy Terminal/i).first()).toBeVisible();
 
+    // Phones from the earlier tests stay paired (closing a test page sends no away beacon).
+    hostServer.companion.pairing.disconnectSession();
     await page.goto(`${baseUrl}/?view=laptop`);
     await expect(page.getByTestId('pairing-qr')).toBeVisible();
     await expect(page.getByTestId('phone-connection')).toHaveAttribute('data-state', 'disconnected');
@@ -159,8 +162,32 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await termInput.press('Enter');
     await expect(page.getByText('Buffered locally (PC offline)').first()).toBeVisible();
 
-    // Clear sessionStorage to simulate cold tab reopen while keeping IndexedDB intact
-    await page.evaluate(() => window.sessionStorage.clear());
+    // The draft is written to IndexedDB asynchronously: wait until it is stored.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            new Promise<number>((resolve) => {
+              const req = indexedDB.open('lazy_terminal_offline');
+              req.onsuccess = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains('intents')) return resolve(0);
+                const all = db.transaction('intents').objectStore('intents').getAll();
+                all.onsuccess = () =>
+                  resolve(all.result.filter((i: { command: string }) => i.command.includes('PERSISTED_IN_IDB')).length);
+                all.onerror = () => resolve(0);
+              };
+              req.onerror = () => resolve(0);
+            }),
+        ),
+      )
+      .toBe(1);
+
+    // Forget the pairing (as after a PC restart) while keeping IndexedDB intact
+    await page.evaluate(() => {
+      window.sessionStorage.clear();
+      window.localStorage.removeItem('lazy_terminal_session_token');
+    });
     await page.reload();
     await expect(page.getByRole('heading', { name: 'Connect to Windows PC' })).toBeVisible();
 
