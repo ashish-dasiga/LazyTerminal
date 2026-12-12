@@ -440,11 +440,48 @@ export function createWorkspaceRouter(
 
   // POST /api/v1/workspace/pick-native
   router.post('/pick-native', async (req: Request, res: Response) => {
+    if (process.platform === 'darwin') {
+      // macOS folder picker via AppleScript ("choose folder"). Cancel exits non-zero.
+      const initialPath =
+        typeof req.body?.initialPath === 'string' && fs.existsSync(req.body.initialPath)
+          ? path.resolve(req.body.initialPath)
+          : activePath && fs.existsSync(activePath)
+            ? activePath
+            : os.homedir();
+      const script = [
+        'on run argv',
+        '  set chosen to choose folder with prompt "Select Workspace Folder for Lazy Terminal" default location (POSIX file (item 1 of argv))',
+        '  return POSIX path of chosen',
+        'end run',
+      ];
+      const chosen = await runExecFile(
+        'osascript',
+        [...script.flatMap((line) => ['-e', line]), initialPath],
+        os.homedir(),
+        90_000,
+        process.env,
+      ).catch(() => '');
+      const picked = chosen.length > 1 ? chosen.replace(/\/$/, '') : chosen;
+      if (!picked) {
+        res.status(200).json({ cancelled: true });
+        return;
+      }
+      try {
+        const authorized = recordWorkspaceSelection(picked);
+        const workspace = await inspectWorkspaceInfo(authorized);
+        res.status(200).json({ cancelled: false, workspace });
+      } catch (err: any) {
+        res.status(500).json({
+          error: { code: 'NATIVE_PICKER_FAILED', message: err?.message || 'Unable to open the Mac folder picker.' },
+        });
+      }
+      return;
+    }
     if (process.platform !== 'win32') {
       res.status(501).json({
         error: {
           code: 'NATIVE_PICKER_UNSUPPORTED',
-          message: 'Native Windows folder dialog is only available on Windows hosts.',
+          message: 'A native folder dialog is only available on Windows and Mac hosts.',
         },
       });
       return;

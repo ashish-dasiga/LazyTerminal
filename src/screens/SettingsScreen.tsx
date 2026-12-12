@@ -32,7 +32,7 @@ export function SettingsScreen() {
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Laptop className="w-4 h-4 text-zinc-400" />
-            <h3 className="text-xs font-semibold text-zinc-100">Paired Windows PC</h3>
+            <h3 className="text-xs font-semibold text-zinc-100">Paired PC</h3>
           </div>
           <span className={`text-[10px] font-mono px-2 py-0.5 rounded ${
             device.isOnline ? 'bg-emerald-950/40 text-emerald-300 border border-emerald-800/40' : 'bg-amber-950/40 text-amber-300 border border-amber-800/40'

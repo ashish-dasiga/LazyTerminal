@@ -53,7 +53,10 @@ const KNOWN_AI_CLIS: Record<string, KnownCliMeta> = {
     cliName: 'agy',
     binaryCandidates: ['agy.exe', 'agy.cmd', 'agy'],
     toolName: 'Antigravity',
-    installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex   (then run "agy" once to sign in)',
+    installCommand:
+      process.platform === 'win32'
+        ? 'irm https://antigravity.google/cli/install.ps1 | iex   (then run "agy" once to sign in)'
+        : 'curl -fsSL https://antigravity.google/cli/install.sh | bash   (then run "agy" once to sign in)',
   },
   agy: {
     cliName: 'agy',
@@ -105,12 +108,25 @@ function getExtraUserBinDirs(): string[] {
   const home = os.homedir();
   const appData = process.env.APPDATA || path.join(home, 'AppData', 'Roaming');
   const localAppData = process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local');
-  const candidates = [
-    path.join(home, '.local', 'bin'),
-    path.join(appData, 'npm'),
-    path.join(localAppData, 'agy', 'bin'),
-    path.join(localAppData, 'Programs', 'Antigravity', 'bin'),
-  ];
+  const candidates =
+    process.platform === 'win32'
+      ? [
+          path.join(home, '.local', 'bin'),
+          path.join(appData, 'npm'),
+          path.join(localAppData, 'agy', 'bin'),
+          path.join(localAppData, 'Programs', 'Antigravity', 'bin'),
+        ]
+      : [
+          path.join(home, '.local', 'bin'),
+          // Homebrew (Apple Silicon, then Intel) and common per-user npm / Node installs on a Mac.
+          '/opt/homebrew/bin',
+          '/opt/homebrew/sbin',
+          '/usr/local/bin',
+          path.join(home, '.npm-global', 'bin'),
+          path.join(home, '.volta', 'bin'),
+          path.join(home, '.bun', 'bin'),
+          path.join(home, '.antigravity', 'bin'),
+        ];
   return candidates.filter((dir) => {
     try {
       return fs.existsSync(dir) && fs.statSync(dir).isDirectory();
@@ -131,6 +147,16 @@ function buildAugmentedPathEnv(): string {
     }
   }
   return parts.join(path.delimiter);
+}
+
+/** The Mac user's login shell (zsh since macOS Catalina), falling back to zsh, then bash. */
+function macDefaultShell(): string | null {
+  const candidates = [process.env.SHELL || '', '/bin/zsh', '/bin/bash'];
+  for (const candidate of candidates) {
+    const name = path.basename(candidate);
+    if ((name === 'zsh' || name === 'bash') && fs.existsSync(candidate)) return candidate;
+  }
+  return findExecutableOnPath(['zsh', 'bash', 'sh']);
 }
 
 export function findExecutableOnPath(binaryNames: string[]): string | null {
@@ -212,12 +238,20 @@ export class TerminalSessionManager {
       .basename(this.resolvedPwshBinary)
       .toLowerCase()
       .startsWith('pwsh');
-    this.resolvedBashBinary = findExecutableOnPath(isWindows ? ['bash.exe'] : ['bash', 'sh']);
-    // On a non-Windows dev host without pwsh, the default shell session runs bash so the
-    // terminal still works; on Windows it is always PowerShell.
-    this.posixDefaultShell = !isWindows && !this.resolvedPwshBinary;
+    const isMac = process.platform === 'darwin';
+    this.resolvedBashBinary = isWindows
+      ? findExecutableOnPath(['bash.exe'])
+      : isMac
+        ? macDefaultShell()
+        : findExecutableOnPath(['bash', 'sh']);
+    // A Mac always uses the user's own shell (zsh by default) even if PowerShell is installed.
+    // On a Linux dev host without pwsh, the default shell session runs bash so the terminal
+    // still works; on Windows it is always PowerShell.
+    this.posixDefaultShell = isMac || (!isWindows && !this.resolvedPwshBinary);
     this.defaultPwshTitle = this.posixDefaultShell
-      ? `Shell (${path.basename(this.resolvedBashBinary || 'sh')})`
+      ? isMac
+        ? `Terminal (${path.basename(this.resolvedBashBinary || 'zsh')})`
+        : `Shell (${path.basename(this.resolvedBashBinary || 'sh')})`
       : isPwsh7
       ? 'PowerShell 7'
       : 'Windows PowerShell';
@@ -336,7 +370,7 @@ export class TerminalSessionManager {
         this.pushToSessionBuffer(
           managed,
           'error',
-          `[${meta.toolName}] Not installed on Windows PATH. Install with: ${meta.installCommand}`,
+          `[${meta.toolName}] Not installed on the PC's PATH. Install with: ${meta.installCommand}`,
         );
       }
     }
@@ -462,7 +496,9 @@ export class TerminalSessionManager {
         );
       }
       binary = this.resolvedBashBinary;
-      args = path.basename(binary).toLowerCase().startsWith('bash') ? ['--norc', '--noprofile'] : [];
+      const shellName = path.basename(binary).toLowerCase();
+      // Skip rc files: prompts, themes and plugins would mix into the output. PATH comes from the app.
+      args = shellName.startsWith('bash') ? ['--norc', '--noprofile'] : shellName.startsWith('zsh') ? ['-f'] : [];
       needsPwshUtf8Init = false;
     }
 
@@ -869,7 +905,7 @@ export class TerminalSessionManager {
         })()
       : this.detectMissingAiCli(req.command);
     if (missingCli) {
-      const msg = `'${missingCli.cliName}' is not installed on the Windows host PATH. Install with: ${missingCli.installCommand}`;
+      const msg = `'${missingCli.cliName}' is not installed on the PC's PATH. Install with: ${missingCli.installCommand}`;
       this.pushToSessionBuffer(state, 'error', msg);
       return {
         commandId,

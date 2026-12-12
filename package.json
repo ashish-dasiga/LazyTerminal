@@ -2,7 +2,7 @@
   "name": "lazy-terminal",
   "productName": "Lazy Terminal",
   "version": "1.0.0",
-  "description": "Lazy Terminal — Mobile-first, local-first Android + Windows PC development companion",
+  "description": "Lazy Terminal — Mobile-first, local-first Android phone + Windows PC / Mac development companion",
   "author": "Lazy Terminal",
   "main": "dist-electron/main.cjs",
   "private": true,
@@ -27,7 +27,8 @@
     "test:apps": "tsx tests/appsVerification.test.ts",
     "companion": "python lazy_terminal_companion.py",
     "build:apk": "node scripts/build_android_apk.cjs",
-    "build:exe": "node scripts/build_windows_exe.cjs"
+    "build:exe": "node scripts/build_windows_exe.cjs",
+    "build:mac": "node scripts/build_mac_dmg.cjs"
   },
   "build": {
     "appId": "com.lazyterminal.desktop",
@@ -74,6 +75,47 @@
       "license": "LICENSE.txt",
       "runAfterFinish": true,
       "deleteAppDataOnUninstall": false
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "universal"
+          ]
+        }
+      ],
+      "category": "public.app-category.developer-tools",
+      "icon": "installer/icon.png",
+      "artifactName": "LazyTerminal-Mac.dmg",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "notarize": false,
+      "minimumSystemVersion": "12.0",
+      "extendInfo": {
+        "LSApplicationCategoryType": "public.app-category.developer-tools",
+        "NSAppleEventsUsageDescription": "Lazy Terminal opens a folder picker on your Mac when you ask it to from your phone."
+      }
+    },
+    "dmg": {
+      "title": "Lazy Terminal",
+      "contents": [
+        {
+          "x": 140,
+          "y": 200
+        },
+        {
+          "x": 400,
+          "y": 200,
+          "type": "link",
+          "path": "/Applications"
+        }
+      ],
+      "window": {
+        "width": 540,
+        "height": 400
+      }
     },
     "publish": null
   },

@@ -31,6 +31,9 @@ function findSystemNode(): string | null {
   if (cachedSystemNode !== undefined) return cachedSystemNode;
   const names = process.platform === 'win32' ? ['node.exe'] : ['node'];
   const dirs = (process.env.PATH || process.env.Path || '').split(path.delimiter).filter(Boolean);
+  if (process.platform === 'darwin') {
+    dirs.push('/opt/homebrew/bin', '/usr/local/bin');
+  }
   if (process.platform === 'win32') {
     for (const base of [process.env.ProgramFiles, process.env['ProgramFiles(x86)'], process.env.LOCALAPPDATA && path.join(process.env.LOCALAPPDATA, 'Programs')]) {
       if (base) dirs.push(path.join(base, 'nodejs'));
@@ -234,7 +237,7 @@ export function inspectProviderAuth(
   if (!executablePath) {
     return {
       authStatus: 'not_installed',
-      authDetail: 'Executable not found on Windows PATH',
+      authDetail: 'Executable not found on the PC\'s PATH',
       launchSupported: false,
     };
   }

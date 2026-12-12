@@ -7,8 +7,8 @@ import { AddressInfo } from 'net';
 
 /**
  * The GitHub Pages download site, served from the built dist/ exactly as the deploy workflow
- * publishes it. Checks phone and desktop layouts and that both buttons point at files that
- * really exist in the latest GitHub Release.
+ * publishes it. Checks phone and desktop layouts and that every button points at a file that
+ * really exists in the latest GitHub Release.
  *
  * LIVE_SITE_URL=https://ashish-dasiga.github.io/LazyTerminal/ also checks the published site.
  */
@@ -50,12 +50,14 @@ async function releaseAssets(): Promise<string[] | null> {
   }
 }
 
-test('phone: both downloads visible, no sideways scrolling, links go to the latest release', async ({ page }) => {
+test('phone: all three downloads visible, no sideways scrolling, links go to the latest release', async ({ page }) => {
   await page.goto(siteUrl, { waitUntil: 'networkidle' });
   const apk = page.locator('a', { hasText: 'Download APK' });
   const exe = page.locator('a', { hasText: 'Download EXE' });
+  const dmg = page.locator('a', { hasText: 'Download for Mac' });
   await expect(apk).toBeVisible();
   await expect(exe).toBeVisible();
+  await expect(dmg).toBeVisible();
   await expect(page.locator('img[alt="Lazy Terminal Icon"]').first()).toBeVisible();
 
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
@@ -63,26 +65,46 @@ test('phone: both downloads visible, no sideways scrolling, links go to the late
 
   const apkHref = (await apk.getAttribute('href'))!;
   const exeHref = (await exe.getAttribute('href'))!;
+  const dmgHref = (await dmg.getAttribute('href'))!;
   expect(apkHref.startsWith(RELEASE_BASE)).toBe(true);
   expect(exeHref.startsWith(RELEASE_BASE)).toBe(true);
+  expect(dmgHref).toBe(`${RELEASE_BASE}LazyTerminal-Mac.dmg`);
 
   const assets = await releaseAssets();
   test.info().annotations.push({ type: 'release assets', description: assets ? assets.join(', ') : 'GitHub API not reachable' });
   if (assets) {
     expect(assets).toContain(apkHref.slice(RELEASE_BASE.length));
     expect(assets).toContain(exeHref.slice(RELEASE_BASE.length));
+    // Releases before v1.0.5 had no Mac build; once a release ships one, the link must match it.
+    if (assets.some((a) => a.endsWith('.dmg'))) expect(assets).toContain(dmgHref.slice(RELEASE_BASE.length));
   }
   await page.screenshot({ path: path.join(SHOTS, '10-download-site-phone.png'), fullPage: true });
 });
 
-test('desktop: both downloads side by side', async ({ browser }) => {
+test('desktop: all three downloads side by side', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   const page = await context.newPage();
   await page.goto(siteUrl, { waitUntil: 'networkidle' });
   const apkBox = await page.locator('a', { hasText: 'Download APK' }).boundingBox();
   const exeBox = await page.locator('a', { hasText: 'Download EXE' }).boundingBox();
-  expect(apkBox && exeBox).toBeTruthy();
+  const dmgBox = await page.locator('a', { hasText: 'Download for Mac' }).boundingBox();
+  expect(apkBox && exeBox && dmgBox).toBeTruthy();
   expect(Math.abs(apkBox!.y - exeBox!.y)).toBeLessThan(40);
+  expect(Math.abs(dmgBox!.y - exeBox!.y)).toBeLessThan(40);
   await page.screenshot({ path: path.join(SHOTS, '11-download-site-desktop.png') });
+  await context.close();
+});
+
+test('Mac visitor: the Mac download comes first with its open-anyway steps', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 1440, height: 900 },
+    userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Safari/605.1.15',
+  });
+  const page = await context.newPage();
+  await page.goto(siteUrl, { waitUntil: 'networkidle' });
+  await expect(page.locator('a[href*="/releases/"]').first()).toHaveText(/Download for Mac/);
+  await expect(page.locator('[data-testid="download-dmg"]').getByText('For this device')).toBeVisible();
+  await expect(page.getByText('Open Anyway')).toBeVisible();
+  await page.screenshot({ path: path.join(SHOTS, '12-download-site-mac.png') });
   await context.close();
 });
