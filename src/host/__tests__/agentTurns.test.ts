@@ -17,6 +17,14 @@ describe('AI agent turns (Codex JSONL, Antigravity JSON) with stand-in CLIs', ()
   let dir: string;
 
   const writeFakeCli = (name: string, body: string): string => {
+    if (process.platform === 'win32') {
+      // Windows can't run a shebang script: write an npm-style .cmd shim, which the host runs
+      // with node directly (no cmd.exe quoting), exactly like real npm-installed CLIs.
+      fs.writeFileSync(path.join(dir, `${name}.cjs`), `${body}\n`, 'utf8');
+      const shim = path.join(dir, `${name}.cmd`);
+      fs.writeFileSync(shim, `@ECHO off\r\nnode "%~dp0\\${name}.cjs" %*\r\n`, 'utf8');
+      return shim;
+    }
     const file = path.join(dir, name);
     fs.writeFileSync(file, `#!${process.execPath}\n${body}\n`, 'utf8');
     fs.chmodSync(file, 0o755);

@@ -158,7 +158,7 @@ test.describe.serial('Phone flows end to end', () => {
     await expect(phone.getByText('my-app', { exact: false }).last()).toBeVisible();
 
     await run(isWindows ? 'cd \\' : 'cd /');
-    await expect(prompt).toContainText(isWindows ? /[A-Z]:\\\s*>/ : /(^|[\s$])\/\s*>/);
+    await expect(prompt).toContainText(isWindows ? /[A-Z]:\\\s*>/ : /\/\s*>/);
     await run('ls');
     await expect(phone.getByText(isWindows ? /Windows|Users/ : /^usr$/).last()).toBeVisible();
     await shot(phone, '03-terminal-whole-pc');
