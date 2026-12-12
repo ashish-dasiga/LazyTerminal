@@ -11,6 +11,8 @@ import {
 } from '../host/aiProviders';
 import { killProcessTree } from '../host/terminalManager';
 
+const IS_WINDOWS = process.platform === 'win32';
+
 const execFileAsync = promisify(execFile);
 
 export type CapabilitySupportLevel = 'verified' | 'unverified' | 'unsupported';
@@ -81,7 +83,7 @@ export const SUPPORTED_CLI_DEFINITIONS: CliMetadataConfig[] = [
     vendor: 'Anthropic PBC',
     versionArgs: ['--version'],
     installCommand: 'npm install -g @anthropic-ai/claude-code',
-    installScope: 'Global Windows Node.js / ~/.local/bin',
+    installScope: 'Global Node.js packages / ~/.local/bin',
     runCommand: 'claude',
     permissionsRequired: [
       'Native Shell Execution',
@@ -104,7 +106,7 @@ export const SUPPORTED_CLI_DEFINITIONS: CliMetadataConfig[] = [
     vendor: 'OpenAI Inc.',
     versionArgs: ['--version'],
     installCommand: 'npm install -g @openai/codex',
-    installScope: 'Global Windows Node.js (%APPDATA%\\npm)',
+    installScope: IS_WINDOWS ? 'Global Node.js packages (%APPDATA%\\npm)' : 'Global Node.js packages (npm install -g)',
     runCommand: 'codex',
     permissionsRequired: ['Native Shell Execution', 'File System Read'],
     capabilities: ['codex exec --json', 'Session resume', 'Edits inside the working folder'],
@@ -120,7 +122,7 @@ export const SUPPORTED_CLI_DEFINITIONS: CliMetadataConfig[] = [
     vendor: 'Google LLC',
     versionArgs: ['--version'],
     installCommand: 'npm install -g @google/gemini-cli',
-    installScope: 'Global Windows Node.js (%APPDATA%\\npm)',
+    installScope: IS_WINDOWS ? 'Global Node.js packages (%APPDATA%\\npm)' : 'Global Node.js packages (npm install -g)',
     runCommand: 'gemini',
     permissionsRequired: ['Native Shell Execution', 'File System Read/Write'],
     capabilities: ['Multi-turn session (--resume)', 'Structured JSON streaming', 'Repo search'],
@@ -136,8 +138,12 @@ export const SUPPORTED_CLI_DEFINITIONS: CliMetadataConfig[] = [
     description: 'Google Antigravity CLI agent (agy), headless mode with your Google account.',
     vendor: 'Google LLC',
     versionArgs: ['--version'],
-    installCommand: 'irm https://antigravity.google/cli/install.ps1 | iex',
-    installScope: 'Windows PowerShell installer (%LOCALAPPDATA%\\agy\\bin)',
+    installCommand: IS_WINDOWS
+      ? 'irm https://antigravity.google/cli/install.ps1 | iex'
+      : 'curl -fsSL https://antigravity.google/cli/install.sh | bash',
+    installScope: IS_WINDOWS
+      ? 'Windows PowerShell installer (%LOCALAPPDATA%\\agy\\bin)'
+      : 'Official install script (installs agy for this user)',
     runCommand: 'agy',
     permissionsRequired: ['Agent Runtime Control', 'Autonomous Workspace Execution'],
     capabilities: ['Headless mode (-p, JSON output)', 'Conversation resume'],
@@ -556,12 +562,16 @@ export async function executeInstallTool(toolId: string): Promise<InstallToolRes
   } else if (def.id === 'antigravity' && process.platform === 'win32') {
     command = 'powershell.exe';
     args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', 'irm https://antigravity.google/cli/install.ps1 | iex'];
+  } else if (def.id === 'antigravity') {
+    // macOS / Linux: Google's official install script.
+    command = '/bin/bash';
+    args = ['-c', 'curl -fsSL https://antigravity.google/cli/install.sh | bash'];
   } else {
     return {
       toolId,
       success: false,
       installedVersion: '',
-      outputLog: `Automatic install of ${def.name} is only supported on Windows. Run: ${def.installCommand}`,
+      outputLog: `Automatic install of ${def.name} is not supported on this PC. Run: ${def.installCommand}`,
     };
   }
 

@@ -6,7 +6,7 @@ const fs = require('fs');
 const assert = require('assert');
 
 async function testSimplifiedPortal() {
-  console.log('=== Verifying Simplified Download Portal (2 Options Only) ===');
+  console.log('=== Verifying Simplified Download Portal (3 Options Only) ===');
 
   const app = express();
   const distPath = path.join(process.cwd(), 'dist');
@@ -35,16 +35,18 @@ async function testSimplifiedPortal() {
     const imgVisible = await page.locator('img[alt="Lazy Terminal Icon"]').isVisible();
     assert.ok(imgVisible, 'App icon must be visible');
 
-    console.log('2. Verifying EXACTLY 2 download options...');
+    console.log('2. Verifying EXACTLY 3 download options...');
     const downloadApk = page.locator('a:has-text("Download APK")');
     const downloadExe = page.locator('a:has-text("Download EXE")');
     assert.ok(await downloadApk.isVisible(), 'Download APK option must exist');
     assert.ok(await downloadExe.isVisible(), 'Download EXE option must exist');
+    const downloadDmg = page.locator('a:has-text("Download for Mac")');
+    assert.ok(await downloadDmg.isVisible(), 'Download for Mac option must exist');
 
     // Verify there are no extra options or tabs
     const allLinks = await page.locator('a[href*="/releases/"]').all();
     console.log(`Total download links on page: ${allLinks.length}`);
-    assert.strictEqual(allLinks.length, 2, 'There must be EXACTLY 2 download options on the page!');
+    assert.strictEqual(allLinks.length, 3, 'There must be EXACTLY 3 download options on the page!');
 
     // Links must point at the GitHub Release assets built by CI (nothing is committed to git)
     const apkHref = await downloadApk.getAttribute('href');
@@ -55,9 +57,14 @@ async function testSimplifiedPortal() {
     console.log(`EXE link href: ${exeHref}`);
     assert.ok(/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/latest\/download\/LazyTerminal-Windows-Setup\.exe$/.test(exeHref), 'EXE link must point to the latest GitHub Release asset');
 
+    const dmgHref = await downloadDmg.getAttribute('href');
+    console.log(`Mac link href: ${dmgHref}`);
+    assert.ok(/^https:\/\/github\.com\/[^/]+\/[^/]+\/releases\/latest\/download\/LazyTerminal-Mac\.dmg$/.test(dmgHref), 'Mac link must point to the latest GitHub Release asset');
+
     console.log('3. Verifying install steps are shown...');
     assert.ok(await page.locator('text=SmartScreen').isVisible(), 'Windows install steps must be visible');
     assert.ok(await page.locator('text=install unknown apps').isVisible(), 'Android install steps must be visible');
+    assert.ok(await page.locator('text=Open Anyway').isVisible(), 'Mac install steps must be visible');
 
     console.log('4. Verifying the Android visitor sees the APK first...');
     const phone = await browser.newPage({

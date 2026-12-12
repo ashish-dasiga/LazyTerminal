@@ -1,6 +1,50 @@
 const { app, BrowserWindow, shell } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const os = require('os');
+const { execFileSync } = require('child_process');
+
+// Apps opened from Finder or the Dock on a Mac get a bare PATH (/usr/bin:/bin:/usr/sbin:/sbin),
+// so Homebrew, npm and nvm tools (git, gh, node, claude, gemini, agy...) would look "not installed".
+// Ask the user's login shell for its PATH once, and add the usual tool folders as a fallback.
+function loadMacShellPath() {
+  if (process.platform !== 'darwin') return;
+  const home = os.homedir();
+  const current = (process.env.PATH || '').split(':').filter(Boolean);
+  const extra = [];
+  const userShell = process.env.SHELL && fs.existsSync(process.env.SHELL) ? process.env.SHELL : '/bin/zsh';
+  try {
+    const out = execFileSync(userShell, ['-ilc', 'printf "__LT_PATH__%s__LT_PATH__" "$PATH"'], {
+      encoding: 'utf8',
+      timeout: 5000,
+      stdio: ['ignore', 'pipe', 'ignore'],
+      env: { ...process.env, DISABLE_AUTO_UPDATE: 'true' },
+    });
+    const m = /__LT_PATH__(.*?)__LT_PATH__/s.exec(out);
+    if (m) extra.push(...m[1].split(':'));
+  } catch (err) {
+    console.warn('[LazyTerminal Desktop] Could not read PATH from the login shell:', err.message);
+  }
+  extra.push(
+    '/opt/homebrew/bin',
+    '/opt/homebrew/sbin',
+    '/usr/local/bin',
+    '/usr/local/sbin',
+    path.join(home, '.local', 'bin'),
+    path.join(home, '.npm-global', 'bin'),
+    path.join(home, '.volta', 'bin'),
+    path.join(home, '.bun', 'bin'),
+  );
+  const seen = new Set(current);
+  for (const dir of extra) {
+    if (dir && !seen.has(dir) && fs.existsSync(dir)) {
+      current.push(dir);
+      seen.add(dir);
+    }
+  }
+  process.env.PATH = current.join(':');
+}
+loadMacShellPath();
 
 // 1. Single-Instance Application Lock
 const gotTheLock = app.requestSingleInstanceLock();
@@ -21,15 +65,11 @@ app.on('second-instance', () => {
   }
 });
 
-async function startBackendAndCreateWindow() {
-  const iconCandidates = [
-    path.join(__dirname, 'app_icon.ico'),
-    path.join(__dirname, '..', 'icon.jpeg'),
-  ];
-  const resolvedIcon = iconCandidates.find((p) => fs.existsSync(p));
+let companionPort = parseInt(process.env.LAZY_TERMINAL_HOST_PORT || '9871', 10);
 
+async function startBackend() {
   // 2. Start internal Host Companion Server
-  let companionPort = parseInt(process.env.LAZY_TERMINAL_HOST_PORT || '9871', 10);
+  companionPort = parseInt(process.env.LAZY_TERMINAL_HOST_PORT || '9871', 10);
   try {
     let companionServerModule;
     const candidatePaths = [
@@ -60,6 +100,13 @@ async function startBackendAndCreateWindow() {
   } catch (err) {
     console.error('[LazyTerminal Desktop] Failed to start companion server:', err);
   }
+}
+
+function createWindow() {
+  // On a Mac the Dock uses the app bundle's icon; the .ico is for Windows.
+  const iconCandidates =
+    process.platform === 'darwin' ? [] : [path.join(__dirname, 'app_icon.ico'), path.join(__dirname, '..', 'icon.jpeg')];
+  const resolvedIcon = iconCandidates.find((p) => fs.existsSync(p));
 
   // 3. Create the Main Application Window
   mainWindow = new BrowserWindow({
@@ -94,21 +141,37 @@ async function startBackendAndCreateWindow() {
   });
 }
 
-app.whenReady().then(startBackendAndCreateWindow);
+app.whenReady().then(async () => {
+  await startBackend();
+  createWindow();
+});
 
-app.on('window-all-closed', async () => {
-  if (runningServer && typeof runningServer.close === 'function') {
+async function stopBackend() {
+  const server = runningServer;
+  runningServer = null;
+  if (server && typeof server.close === 'function') {
     try {
-      await runningServer.close();
+      await server.close();
     } catch {}
   }
+}
+
+app.on('window-all-closed', async () => {
+  // On a Mac, closing the window keeps the app (and the phone's connection) running in the Dock,
+  // like other Mac apps. Quit with Cmd+Q. On Windows, closing the window quits.
   if (process.platform !== 'darwin') {
+    await stopBackend();
     app.quit();
   }
 });
 
+app.on('before-quit', () => {
+  stopBackend();
+});
+
 app.on('activate', () => {
-  if (BrowserWindow.getAllWindows().length === 0) {
-    startBackendAndCreateWindow();
+  // Clicking the Dock icon brings the window back; the host server is still running.
+  if (app.isReady() && BrowserWindow.getAllWindows().length === 0) {
+    createWindow();
   }
 });

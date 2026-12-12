@@ -22,8 +22,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Linux runs the host with bash; Windows runs it with PowerShell like a real PC.
-        os: [ubuntu-latest, windows-latest]
+        # Linux runs the host with bash; Windows runs it with PowerShell like a real PC;
+        # macOS runs it with zsh like a real Mac.
+        os: [ubuntu-latest, windows-latest, macos-latest]
     defaults:
       run:
         shell: bash

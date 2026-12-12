@@ -57,6 +57,16 @@
 3. The companion starts in the background and opens the PC host window. Its one screen shows the PC name, local IP, full address with port, the pairing code, a QR code for the phone, the host server state and the real phone connection state. The Windows app is the PC host only; the phone UI is not part of it.
 4. To uninstall, use **Windows Settings &rarr; Apps &rarr; Installed Apps &rarr; Lazy Terminal &rarr; Uninstall**.
 
+### End-User Installation (Mac)
+1. Download **`LazyTerminal-Mac.dmg`** from the download site or the [latest GitHub Release](https://github.com/ashish-dasiga/LazyTerminal/releases/latest). It is one universal app for Apple silicon and Intel Macs, macOS 12 or newer.
+2. Open the .dmg and drag **Lazy Terminal** into **Applications**.
+3. The app is free and not notarized by Apple (that needs a paid Apple Developer ID), so the first launch is blocked. Open it once, click **Done**, then go to **System Settings &rarr; Privacy & Security** and click **Open Anyway** (on macOS 14 and older, right-click the app and choose **Open** instead). Or run once in Terminal:
+   ```bash
+   xattr -dr com.apple.quarantine "/Applications/Lazy Terminal.app"
+   ```
+4. The window shows the same PC host screen as on Windows (pairing code, QR, address). If macOS asks whether Lazy Terminal may accept incoming network connections, choose **Allow** so the phone can reach it.
+5. On a Mac the phone's terminal runs your own shell (zsh by default), starts in your home folder and can browse from `/`. Tools installed with Homebrew or npm (git, gh, node, claude, gemini, agy) are found through your login shell's PATH. Closing the window keeps the host running in the Dock; quit with Cmd+Q.
+
 ### Mobile App Installation (Android Phone)
 1. Download **`LazyTerminal.apk`** on your phone from the download site or the [latest GitHub Release](https://github.com/ashish-dasiga/LazyTerminal/releases/latest). Allow your browser to install unknown apps when Android asks.
 2. Open the `.apk` on your Android device (Android 7.0 / API 21 through Android 15 supported).
@@ -113,7 +123,7 @@ To publish a release, push a version tag (or use **Actions &rarr; Build installe
 ```bash
 git tag v1.0.1 && git push origin v1.0.1
 ```
-The workflow builds `LazyTerminal-Windows-Setup.exe` on a Windows runner (and test-installs and uninstalls it silently), builds `LazyTerminal.apk` on Linux, and publishes both.
+The workflow builds `LazyTerminal-Windows-Setup.exe` on a Windows runner (and test-installs and uninstalls it silently), builds the universal `LazyTerminal-Mac.dmg` on a macOS runner (ad-hoc signed, checked with `codesign` and launched once), builds `LazyTerminal.apk` on Linux, and publishes all three.
 
 **Android signing key (recommended once):** Android only installs an update over an older version when both are signed with the same key. Create one key and store it as repository secrets, or every release is signed with a throwaway key and users must uninstall first:
 ```bash
@@ -125,6 +135,7 @@ Also set `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` (`lazyterminal`), and 
 Local builds:
 ```powershell
 npm run build:exe   # Windows only: dist-installer/LazyTerminal-Windows-Setup.exe
+npm run build:mac   # macOS only: dist-installer/LazyTerminal-Mac.dmg
 npm run build && npm run build:apk   # needs JDK 17 + Android SDK (build-tools 34): dist-apk/LazyTerminal.apk
 ```
 

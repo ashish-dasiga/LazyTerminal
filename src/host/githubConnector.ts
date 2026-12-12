@@ -333,7 +333,7 @@ export async function findLocalGithubToken(interactive: boolean): Promise<{ toke
   if (!/^[A-Za-z0-9_]{20,255}$/.test(password)) return null;
   // Tell the credential helper the login worked so it keeps it.
   await runWithInput('git', ['credential', 'approve'], `${fill.stdout.trim()}\n\n`, env, 10_000);
-  return { token: password, source: 'Git Credential Manager' };
+  return { token: password, source: process.platform === 'win32' ? 'Git Credential Manager' : 'Git credential helper' };
 }
 
 /** Connect using the GitHub login already on this PC. */
@@ -342,7 +342,9 @@ export async function signInWithLocalGithub(interactive: boolean): Promise<{ use
   if (!found) {
     throw new Error(
       interactive
-        ? 'No GitHub sign-in finished on the PC. Make sure Git for Windows is installed (it includes Git Credential Manager), then try again and finish the sign-in window on the PC.'
+        ? process.platform === 'darwin'
+          ? 'No GitHub sign-in found on the Mac. On the Mac, run "gh auth login" (GitHub CLI: brew install gh), or install Git Credential Manager (brew install --cask git-credential-manager), then try again.'
+          : 'No GitHub sign-in finished on the PC. Make sure Git for Windows is installed (it includes Git Credential Manager), then try again and finish the sign-in window on the PC.'
         : 'No GitHub sign-in found on this PC yet.',
     );
   }

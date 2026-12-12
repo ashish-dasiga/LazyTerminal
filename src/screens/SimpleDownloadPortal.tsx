@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   FolderOpen,
   GitBranch,
+  Apple,
   Laptop,
   ShieldCheck,
   Smartphone,
@@ -18,18 +19,26 @@ const GITHUB_REPO: string = (import.meta as any).env?.VITE_GITHUB_REPO || 'ashis
 const RELEASE_DOWNLOAD_BASE = `https://github.com/${GITHUB_REPO}/releases/latest/download`;
 export const APK_URL = `${RELEASE_DOWNLOAD_BASE}/LazyTerminal.apk`;
 export const EXE_URL = `${RELEASE_DOWNLOAD_BASE}/LazyTerminal-Windows-Setup.exe`;
+export const DMG_URL = `${RELEASE_DOWNLOAD_BASE}/LazyTerminal-Mac.dmg`;
 
-type DeviceKind = 'android' | 'windows' | 'other';
+type DeviceKind = 'android' | 'windows' | 'mac' | 'other';
 
 function detectDevice(): DeviceKind {
   if (typeof navigator === 'undefined') return 'other';
   const ua = navigator.userAgent || '';
   if (/Android/i.test(ua)) return 'android';
   if (/Windows/i.test(ua)) return 'windows';
+  // iPhones and iPads also say "Mac OS X"; only a real Mac reports Macintosh without them.
+  if (/Macintosh/i.test(ua) && !/iPhone|iPad|iPod/i.test(ua)) return 'mac';
   return 'other';
 }
 
-const STEPS: Record<'apk' | 'exe', string[]> = {
+const STEPS: Record<'apk' | 'exe' | 'dmg', string[]> = {
+  dmg: [
+    'Open LazyTerminal-Mac.dmg and drag Lazy Terminal into Applications.',
+    'The first time, open it, click Done, then go to System Settings > Privacy & Security and click Open Anyway. The app is free and not notarized by Apple.',
+    'Lazy Terminal shows a 6-digit pairing code. If macOS asks, allow incoming network connections.',
+  ],
   exe: [
     'Run LazyTerminal-Windows-Setup.exe. If Windows SmartScreen appears, choose More info, then Run anyway.',
     'Follow the setup wizard: accept the license, pick a folder, and keep the shortcuts.',
@@ -46,12 +55,12 @@ const FEATURES = [
   {
     icon: <SquareTerminal className="w-5 h-5" />,
     title: 'Real terminal',
-    body: 'PowerShell and CMD sessions on your PC that keep running when the phone sleeps.',
+    body: 'PowerShell and CMD on Windows, or zsh on a Mac. Sessions keep running when the phone sleeps.',
   },
   {
     icon: <FolderOpen className="w-5 h-5" />,
     title: 'Your whole PC',
-    body: 'Browse every drive, open and edit files, and start web servers you can preview on the phone.',
+    body: 'Browse every drive or folder, open and edit files, and start web servers you can preview on the phone.',
   },
   {
     icon: <GitBranch className="w-5 h-5" />,
@@ -68,6 +77,7 @@ const FEATURES = [
 export function SimpleDownloadPortal() {
   const [downloadingApk, setDownloadingApk] = useState(false);
   const [downloadingExe, setDownloadingExe] = useState(false);
+  const [downloadingDmg, setDownloadingDmg] = useState(false);
   const [iconUrl, setIconUrl] = useState('/icon.jpeg');
   const [device, setDevice] = useState<DeviceKind>('other');
   const [version, setVersion] = useState<string | null>(null);
@@ -132,8 +142,29 @@ export function SimpleDownloadPortal() {
     />
   );
 
+  const dmgCard = (
+    <DownloadCard
+      key="dmg"
+      href={DMG_URL}
+      onClick={flash(setDownloadingDmg)}
+      started={downloadingDmg}
+      title="Download for Mac"
+      platform="Mac"
+      detail="macOS 12 or newer · any Mac"
+      recommended={device === 'mac'}
+      icon={<Apple className="w-6 h-6" />}
+      steps={STEPS.dmg}
+      testId="download-dmg"
+    />
+  );
+
   // Put the download for the visitor's own device first.
-  const cards = device === 'android' ? [apkCard, exeCard] : [exeCard, apkCard];
+  const cards =
+    device === 'android'
+      ? [apkCard, exeCard, dmgCard]
+      : device === 'mac'
+        ? [dmgCard, exeCard, apkCard]
+        : [exeCard, dmgCard, apkCard];
 
   return (
     <div className="relative min-h-screen min-h-[100dvh] w-full bg-black text-zinc-100 overflow-x-hidden font-sans">
@@ -157,8 +188,8 @@ export function SimpleDownloadPortal() {
           />
           <h1 className="mt-6 text-4xl sm:text-6xl font-bold tracking-tight text-white">Lazy Terminal</h1>
           <p className="mt-4 max-w-xl text-base sm:text-lg text-zinc-300 leading-relaxed">
-            Code on your PC from the couch. Your phone runs the terminal, files, Git and AI tools on your Windows PC
-            over Wi-Fi.
+            Code on your computer from the couch. Your phone runs the terminal, files, Git and AI tools on your Windows
+            PC or Mac over Wi-Fi.
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-xs">
             <Pill icon={<ShieldCheck className="w-3.5 h-3.5" />}>Free, no account</Pill>
@@ -168,7 +199,7 @@ export function SimpleDownloadPortal() {
         </section>
 
         {/* Downloads */}
-        <section aria-label="Downloads" className="grid gap-5 md:grid-cols-2">
+        <section aria-label="Downloads" className="grid gap-5 md:grid-cols-3">
           {cards}
         </section>
 

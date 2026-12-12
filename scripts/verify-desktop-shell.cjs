@@ -148,6 +148,24 @@ async function api(base, p, opts = {}) {
     assert.ok(all.includes('electron=false'), 'codex.js must run under real Node, not the Electron app');
     assert.strictEqual(turn.exitCode, 0);
 
+    // The default shell works: PowerShell on Windows, the user's zsh/bash on a Mac.
+    const sessions = await api(base, '/api/v1/pty/sessions', { token: pair.sessionToken });
+    const list = Array.isArray(sessions) ? sessions : sessions.sessions || [];
+    const shellSession = list.find((s) => s.id === 'sess-pwsh');
+    console.log('Default shell session:', shellSession && shellSession.title);
+    if (process.platform === 'darwin') {
+      assert.ok(shellSession && /^Terminal \((zsh|bash)\)$/.test(shellSession.title), `Mac shell title: ${shellSession && shellSession.title}`);
+      assert.ok(!list.some((s) => s.type === 'cmd'), 'A Mac must not offer Command Prompt');
+    }
+    const shellTurn = await api(base, '/api/v1/pty/sessions/sess-pwsh/input', {
+      method: 'POST',
+      token: pair.sessionToken,
+      body: { command: 'echo LT_SHELL_OK', workingDir: '' },
+    });
+    const shellOut = shellTurn.lines.map((l) => `${l.type}: ${l.content}`).join('\n');
+    console.log(shellOut);
+    assert.ok(shellOut.includes('LT_SHELL_OK'), 'default shell did not run the command');
+
     await api(base, '/api/v1/tunnel/disconnect', { method: 'POST', token: pair.sessionToken });
     console.log('PASS: desktop shell shows only the PC host dashboard, and Codex prompts reach the CLI');
   } finally {

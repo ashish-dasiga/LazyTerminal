@@ -86,26 +86,32 @@ export function SessionDrawer({
   const primaryPwshTitle =
     sessions.find((s) => s.type === 'powershell')?.title || 'Windows PowerShell';
   const hasBashSession = sessions.some((s) => s.type === 'bash');
+  // A Mac or Linux host has no Command Prompt; the host only offers CMD on Windows.
+  const hostIsPosix = /^(Terminal|Shell) \(/.test(primaryPwshTitle);
 
   const shellOptions = [
     {
       id: 'powershell',
       title: primaryPwshTitle,
       type: 'powershell' as const,
-      subtitle: 'Persistent Windows PowerShell host session',
+      subtitle: hostIsPosix ? 'Persistent shell session on your Mac or PC' : 'Persistent Windows PowerShell host session',
       status: 'Ready',
       badgeClass: 'bg-zinc-800 text-zinc-300',
       icon: <Terminal className="w-3.5 h-3.5 text-zinc-400 shrink-0" />,
     },
-    {
-      id: 'cmd',
-      title: 'Command Prompt (CMD)',
-      type: 'cmd' as const,
-      subtitle: 'Windows cmd.exe environment',
-      status: 'Ready',
-      badgeClass: 'bg-zinc-800 text-zinc-300',
-      icon: <Terminal className="w-3.5 h-3.5 text-zinc-400 shrink-0" />,
-    },
+    ...(hostIsPosix
+      ? []
+      : [
+          {
+            id: 'cmd',
+            title: 'Command Prompt (CMD)',
+            type: 'cmd' as const,
+            subtitle: 'Windows cmd.exe environment',
+            status: 'Ready',
+            badgeClass: 'bg-zinc-800 text-zinc-300',
+            icon: <Terminal className="w-3.5 h-3.5 text-zinc-400 shrink-0" />,
+          },
+        ]),
     ...(hasBashSession
       ? [
           {
