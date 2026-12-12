@@ -104,7 +104,7 @@ async function api(base, p, opts = {}) {
     const code = (await win.getByTestId('pairing-code').textContent()).trim();
     assert.match(code, /^\d{3}-\d{3}$/, `pairing code shown: ${code}`);
     const qr = await win.locator('[data-testid="pairing-qr"] svg').getAttribute('data-qr-value');
-    assert.ok(qr.startsWith('lazyterminal://pair?') && qr.includes(`port=${port}`) && qr.includes(`code=${code.replace('-', '')}`), `QR payload: ${qr}`);
+    assert.ok(new RegExp(`^http://[\\d.]+:${port}/pair\\?`).test(qr) && qr.includes(`code=${code.replace('-', '')}`), `QR payload: ${qr}`);
     assert.strictEqual(await win.getByTestId('phone-connection').getAttribute('data-state'), 'disconnected');
 
     // No phone UI, no "connect to phone" mode, no fake window buttons.

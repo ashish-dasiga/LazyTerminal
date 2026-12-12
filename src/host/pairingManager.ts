@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import dgram from 'dgram';
 import os from 'os';
 import {
   ConnectHostRequest,
@@ -62,6 +63,46 @@ const PHYSICAL_ADAPTER_RE = /Wi-?Fi|WLAN|Wireless|Ethernet|^eth|^en\d|^wl/i;
  * Hyper-V, VirtualBox, VPNs) are listed last so the QR code does not point at an address
  * the phone can never reach. LAZY_TERMINAL_HOST_IP forces a specific address.
  */
+let defaultRouteIp = '';
+
+/**
+ * Learns which local address the OS routes outside traffic from. A UDP "connect" only picks a
+ * route: no packet is sent, and nothing needs internet access (it fails quietly when offline).
+ */
+export function refreshDefaultRouteIp(): Promise<string> {
+  return new Promise((resolve) => {
+    let socket: dgram.Socket;
+    try {
+      socket = dgram.createSocket('udp4');
+    } catch {
+      resolve(defaultRouteIp);
+      return;
+    }
+    const done = () => {
+      try {
+        socket.close();
+      } catch {
+        // already closed
+      }
+      resolve(defaultRouteIp);
+    };
+    socket.on('error', done);
+    try {
+      socket.connect(53, '192.0.2.1', () => {
+        try {
+          const addr = socket.address().address;
+          if (addr && addr !== '0.0.0.0' && !addr.startsWith('127.')) defaultRouteIp = addr;
+        } catch {
+          // no route
+        }
+        done();
+      });
+    } catch {
+      done();
+    }
+  });
+}
+
 export function listLanAddresses(): LanAddress[] {
   const forced = (process.env.LAZY_TERMINAL_HOST_IP || '').trim();
   const scored: Array<LanAddress & { score: number }> = [];
@@ -77,6 +118,9 @@ export function listLanAddresses(): LanAddress[] {
       if (net.address.startsWith('192.168.')) score += 5;
       else if (net.address.startsWith('10.')) score += 3;
       else if (/^172\.(1[6-9]|2\d|3[01])\./.test(net.address)) score += 1;
+      // The address the OS would use to reach the internet sits on the real Wi-Fi/Ethernet
+      // adapter (not a VM switch or VPN), so it is the one a phone on the same Wi-Fi can reach.
+      if (defaultRouteIp && net.address === defaultRouteIp && !VIRTUAL_ADAPTER_RE.test(name)) score += 30;
       if (forced && net.address === forced) score += 1000;
       scored.push({ address: net.address, interfaceName: name, score });
     }
@@ -89,7 +133,7 @@ export function listLanAddresses(): LanAddress[] {
   return list;
 }
 
-function getLocalLanIp(fallbackBind: string): string {
+export function getLocalLanIp(fallbackBind: string): string {
   const best = listLanAddresses()[0];
   if (best) return best.address;
   return fallbackBind === '0.0.0.0' ? '127.0.0.1' : fallbackBind;
@@ -101,6 +145,24 @@ function getLocalLanIp(fallbackBind: string): string {
  * and is replaced as soon as a phone pairs with it.
  */
 export function buildPairingQrPayload(opts: {
+  ip: string;
+  port: number;
+  pairingKey: string;
+  hostName: string;
+}): string {
+  // A plain http link to this PC, so any camera app can open it (custom app schemes are
+  // ignored by many stock camera apps). The PC's /pair page then opens the phone app with
+  // the address and code filled in, and the app's own scanner reads the same link directly.
+  const params = new URLSearchParams({
+    v: '1',
+    code: opts.pairingKey.replace(/\D/g, ''),
+    name: opts.hostName.slice(0, 40),
+  });
+  return `http://${opts.ip}:${opts.port}/pair?${params.toString()}`;
+}
+
+/** The link that opens the phone app straight into pairing (what the /pair page hands over). */
+export function buildPairingAppLink(opts: {
   ip: string;
   port: number;
   pairingKey: string;
