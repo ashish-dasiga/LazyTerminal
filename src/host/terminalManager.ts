@@ -159,7 +159,106 @@ function macDefaultShell(): string | null {
   return findExecutableOnPath(['zsh', 'bash', 'sh']);
 }
 
+/** Compares version folder names like 2.1.308 numerically (newest first when used in sort). */
+function compareVersionsDesc(a: string, b: string): number {
+  const pa = a.split(/[.\-]/).map((n) => Number(n) || 0);
+  const pb = b.split(/[.\-]/).map((n) => Number(n) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i += 1) {
+    const d = (pb[i] || 0) - (pa[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+}
+
+function storeClaudeCodeRoots(localAppData: string): string[] {
+  const base = path.join(localAppData, 'Claude-Data');
+  try {
+    return fs
+      .readdirSync(base, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && /^claude/i.test(d.name))
+      .map((d) => path.join(base, d.name, 'claude-code'));
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Claude Code that came with the Claude desktop app. The app keeps its own copy in a versioned
+ * folder (Windows: %APPDATA%\Claude\claude-code\<version>\claude.exe; Mac: ~/Library/Application
+ * Support/Claude/claude-code/<version>/...; Microsoft Store: %LOCALAPPDATA%\Claude-Data\claude_*\
+ * claude-code\<version>\<hash>\claude.exe). Using it means no separate CLI install. It still needs
+ * its own Claude Code sign-in (~/.claude): the desktop app does not share its own sign-in.
+ */
+export function findClaudeDesktopBundledCli(): string | null {
+  const home = os.homedir();
+  const roots = process.env.LAZY_TERMINAL_CLAUDE_DESKTOP_DIR
+    ? [process.env.LAZY_TERMINAL_CLAUDE_DESKTOP_DIR]
+    : process.platform === 'win32'
+      ? [
+          path.join(process.env.APPDATA || path.join(home, 'AppData', 'Roaming'), 'Claude', 'claude-code'),
+          path.join(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'Claude', 'claude-code'),
+          // Microsoft Store install: %LOCALAPPDATA%\Claude-Data\claude_<publisher>\claude-code
+          ...storeClaudeCodeRoots(process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')),
+        ]
+      : process.platform === 'darwin'
+        ? [path.join(home, 'Library', 'Application Support', 'Claude', 'claude-code')]
+        : [path.join(home, '.config', 'Claude', 'claude-code')];
+  const names = process.platform === 'win32' ? ['claude.exe', 'claude.cmd'] : ['claude'];
+  const isRunnable = (file: string) => {
+    try {
+      const st = fs.statSync(file);
+      return st.isFile() && (process.platform === 'win32' || (st.mode & 0o111) !== 0);
+    } catch {
+      return false;
+    }
+  };
+  for (const root of roots) {
+    let versions: string[] = [];
+    try {
+      versions = fs
+        .readdirSync(root, { withFileTypes: true })
+        .filter((d) => d.isDirectory() && /^\d/.test(d.name))
+        .map((d) => d.name)
+        .sort(compareVersionsDesc);
+    } catch {
+      continue;
+    }
+    for (const version of versions) {
+      const dir = path.join(root, version);
+      // Some installs add one more folder level (e.g. <version>\<hash>\claude.exe).
+      let nested: string[] = [];
+      try {
+        nested = fs
+          .readdirSync(dir, { withFileTypes: true })
+          .filter((d) => d.isDirectory() && d.name !== 'bin' && !d.name.endsWith('.app'))
+          .map((d) => path.join(dir, d.name));
+      } catch {
+        nested = [];
+      }
+      for (const name of names) {
+        for (const candidate of [
+          path.join(dir, name),
+          path.join(dir, 'bin', name),
+          path.join(dir, 'claude.app', 'Contents', 'MacOS', name),
+          ...nested.map((n) => path.join(n, name)),
+        ]) {
+          if (isRunnable(candidate)) return candidate;
+        }
+      }
+    }
+  }
+  return null;
+}
+
 export function findExecutableOnPath(binaryNames: string[]): string | null {
+  const found = findExecutableOnPathOnly(binaryNames);
+  if (found) return found;
+  // No CLI installed, but the desktop app brought its own copy: use that.
+  if (binaryNames.some((n) => /^claude(\.exe|\.cmd)?$/i.test(n))) return findClaudeDesktopBundledCli();
+  return null;
+}
+
+function findExecutableOnPathOnly(binaryNames: string[]): string | null {
   const pathEnv = buildAugmentedPathEnv();
   const pathDirs = pathEnv.split(path.delimiter).filter(Boolean);
   const pathExts =

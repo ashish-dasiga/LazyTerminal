@@ -9,7 +9,7 @@ import {
   resolveWindowsExecutableSpawn,
   withSpecEnv,
 } from '../host/aiProviders';
-import { killProcessTree } from '../host/terminalManager';
+import { findClaudeDesktopBundledCli, killProcessTree } from '../host/terminalManager';
 
 const IS_WINDOWS = process.platform === 'win32';
 
@@ -286,6 +286,8 @@ export function findExecutableOnPath(candidateNames: string[]): string | null {
     }
   }
 
+  // No Claude Code CLI installed, but the Claude desktop app brought its own copy.
+  if (candidateNames.some((n) => /^claude(\.exe|\.cmd)?$/i.test(n))) return findClaudeDesktopBundledCli();
   return null;
 }
 
