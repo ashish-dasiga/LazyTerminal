@@ -159,6 +159,8 @@ test.describe.serial('AI CLIs use the sign-in already on the PC (only the deskto
   test('Antigravity answers with the PC\'s Google sign-in, then shows as signed in', async () => {
     await phone.getByTestId('session-switcher-btn').click();
     await phone.getByTestId('session-option-antigravity').click();
+    await expect(phone.getByTestId('terminal-prompt-line')).toContainText(/antigravity/i);
+    await expect(phone.getByText(/\[Antigravity\] Bound to/).last()).toBeVisible();
     const input = phone.locator('input[placeholder*="Run command on"], input[placeholder*="Ask"], input[placeholder*="Message"]').first();
     await input.fill('hi');
     await input.press('Enter');
