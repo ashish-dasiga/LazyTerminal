@@ -165,7 +165,8 @@ test.describe.serial('Phone flows end to end', () => {
     // Commands typed quickly show once each, with their output once (no echo/output duplicates).
     await expect(phone.getByText('cd ..', { exact: true })).toHaveCount(1);
     await expect(hello).toHaveCount(1);
-    await expect(phone.getByText('my-app', { exact: true })).toHaveCount(1);
+    // bash lists "my-app"; PowerShell lists it at the end of a table row.
+    await expect(phone.getByText(/(^|\s)my-app\s*$/)).toHaveCount(1);
 
     // And back home.
     await run(`cd "${project}"`);

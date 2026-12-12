@@ -221,8 +221,10 @@ describe('Pairing QR payload and phone connection state', () => {
     const res = pm.connectToHost({ pairingKey: pm.getCurrentKeyEnvelope().pairingKey });
     assert.ok(res.success);
     assert.ok(pm.markSessionAway(res.sessionToken)); // page unload sends the away beacon
-    now.t += 1_000;
-    assert.equal(pm.getConnectionSnapshot().state, 'disconnected'); // PC dashboard polls
+    now.t += 500;
+    assert.ok(pm.validateSessionToken(res.sessionToken), 'late heartbeat from the closing page');
+    assert.equal(pm.getConnectionSnapshot().state, 'disconnected', 'a late request does not revive it');
+    now.t += 3_000;
     assert.ok(pm.validateSessionToken(res.sessionToken), 'reloaded page resumes with its token');
     assert.equal(pm.getConnectionSnapshot().state, 'connected');
   });

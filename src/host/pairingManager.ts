@@ -23,7 +23,15 @@ export interface ActiveSessionRecord {
   lastSeenAt: number;
   /** Last time the phone used the token. Kept when the phone goes away, so a reload stays paired. */
   lastUsedAt?: number;
+  /** When the phone said it was going away (page closed or app backgrounded). */
+  awayAt?: number;
 }
+
+/**
+ * Requests the phone had already sent can land just after its "away" beacon (a heartbeat in
+ * flight when the app closed). Those must not bring it back as Connected on the PC screen.
+ */
+const AWAY_GRACE_MS = 2_000;
 
 /** A phone counts as connected only while it keeps talking to the host (heartbeat every ~5s). */
 export const PHONE_LIVE_WINDOW_MS = Number(process.env.LAZY_TERMINAL_PHONE_TIMEOUT_MS) || 15_000;
@@ -260,6 +268,7 @@ export class PairingManager {
     // page reload or an app coming back from the background resumes without re-pairing.
     session.lastUsedAt = Math.max(session.lastUsedAt ?? 0, session.lastSeenAt);
     session.lastSeenAt = 0;
+    session.awayAt = this.nowFn();
     return true;
   }
 
@@ -436,7 +445,14 @@ export class PairingManager {
     if (!session) {
       return false;
     }
-    session.lastSeenAt = this.nowFn();
+    const now = this.nowFn();
+    if (session.awayAt && now - session.awayAt < AWAY_GRACE_MS) {
+      // Still a valid token, but a late request from a closing app doesn't count as "seen".
+      session.lastUsedAt = now;
+      return true;
+    }
+    session.awayAt = undefined;
+    session.lastSeenAt = now;
     return true;
   }
 

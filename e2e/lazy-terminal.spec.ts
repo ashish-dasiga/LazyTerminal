@@ -162,6 +162,27 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await termInput.press('Enter');
     await expect(page.getByText('Buffered locally (PC offline)').first()).toBeVisible();
 
+    // The draft is written to IndexedDB asynchronously: wait until it is stored.
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            new Promise<number>((resolve) => {
+              const req = indexedDB.open('lazy_terminal_offline');
+              req.onsuccess = () => {
+                const db = req.result;
+                if (!db.objectStoreNames.contains('intents')) return resolve(0);
+                const all = db.transaction('intents').objectStore('intents').getAll();
+                all.onsuccess = () =>
+                  resolve(all.result.filter((i: { command: string }) => i.command.includes('PERSISTED_IN_IDB')).length);
+                all.onerror = () => resolve(0);
+              };
+              req.onerror = () => resolve(0);
+            }),
+        ),
+      )
+      .toBe(1);
+
     // Forget the pairing (as after a PC restart) while keeping IndexedDB intact
     await page.evaluate(() => {
       window.sessionStorage.clear();
