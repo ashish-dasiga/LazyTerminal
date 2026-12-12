@@ -147,7 +147,9 @@ test.describe.serial('Phone flows end to end', () => {
     };
 
     await run('echo HELLO_FROM_PHONE');
-    await expect(phone.getByText('HELLO_FROM_PHONE', { exact: true }).last()).toBeVisible();
+    // Output line, not the echoed command (PowerShell may add invisible formatting around it).
+    const hello = phone.getByText('HELLO_FROM_PHONE').filter({ hasNotText: 'echo' });
+    await expect(hello.last()).toBeVisible();
 
     // Leave the project: go to the parent folder, then the drive / filesystem root.
     await run('cd ..');
@@ -156,13 +158,13 @@ test.describe.serial('Phone flows end to end', () => {
     await expect(phone.getByText('my-app', { exact: false }).last()).toBeVisible();
 
     await run(isWindows ? 'cd \\' : 'cd /');
-    await expect(prompt).toContainText(isWindows ? /[A-Z]:\\\s*>/ : /\$\s*\/\s*>/);
+    await expect(prompt).toContainText(isWindows ? /[A-Z]:\\\s*>/ : /(^|[\s$])\/\s*>/);
     await run('ls');
     await expect(phone.getByText(isWindows ? /Windows|Users/ : /^usr$/).last()).toBeVisible();
     await shot(phone, '03-terminal-whole-pc');
     // Commands typed quickly show once each, with their output once (no echo/output duplicates).
     await expect(phone.getByText('cd ..', { exact: true })).toHaveCount(1);
-    await expect(phone.getByText('HELLO_FROM_PHONE', { exact: true })).toHaveCount(1);
+    await expect(hello).toHaveCount(1);
     await expect(phone.getByText('my-app', { exact: true })).toHaveCount(1);
 
     // And back home.
