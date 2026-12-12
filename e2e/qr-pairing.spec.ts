@@ -88,18 +88,20 @@ test.describe.serial('QR pairing and accurate connection state', () => {
     await expect(page.getByText('✕')).toHaveCount(0);
 
     const payload = await page.getByTestId('pairing-qr').locator('svg').getAttribute('data-qr-value');
-    const url = new URL(payload!.replace('lazyterminal://', 'http://'));
-    expect(url.searchParams.get('host')).toBe('127.0.0.1');
-    expect(url.searchParams.get('port')).toBe(String(host.port));
+    // A plain http link to the PC, so any camera app can open it.
+    const url = new URL(payload!);
+    expect(url.protocol).toBe('http:');
+    expect(url.hostname).toBe('127.0.0.1');
+    expect(url.port).toBe(String(host.port));
+    expect(url.pathname).toBe('/pair');
     expect(url.searchParams.get('code')).toBe(dash.pairingKey.replace('-', ''));
-    expect(url.searchParams.get('proto')).toBe('http');
   });
 
   test('phone scans the QR code, pairs, and both sides show Connected; the used code is retired', async ({ browser }) => {
     const context = await browser.newContext({ viewport: { width: 412, height: 860 } });
     const pc = await context.newPage();
     const { png, payload } = await readPcQr(pc);
-    const usedCode = new URL(payload.replace('lazyterminal://', 'http://')).searchParams.get('code')!;
+    const usedCode = new URL(payload).searchParams.get('code')!;
 
     const phone = await phoneWithCamera(context, png);
     // The phone app is served from the PC here, but starts pointed at a wrong address: the
@@ -127,6 +129,64 @@ test.describe.serial('QR pairing and accurate connection state', () => {
     // Phone closes the app: the PC shows Disconnected without waiting for a timeout.
     await phone.close({ runBeforeUnload: true });
     await expect(pc.getByTestId('phone-connection')).toHaveAttribute('data-state', 'disconnected', { timeout: 10_000 });
+    await context.close();
+  });
+
+  test("phone's own camera app: the QR opens the PC's page, which opens the app; it fills in address and code and connects", async ({ browser }) => {
+    const context = await browser.newContext({ viewport: { width: 412, height: 860 } });
+    const pc = await context.newPage();
+    const { payload } = await readPcQr(pc);
+    const code = new URL(payload).searchParams.get('code')!;
+
+    // What Android's browser gets when the camera app opens the QR link: a page that opens the
+    // installed app (intent link with the app's package), or the download page if it isn't installed.
+    const androidUa =
+      'Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36';
+    const html = await (await fetch(payload, { headers: { 'User-Agent': androidUa } })).text();
+    const intentHref = html.match(/href="(intent:\/\/pair\?[^"]+)"/)?.[1]?.replace(/&amp;/g, '&');
+    expect(intentHref).toBeTruthy();
+    expect(intentHref).toContain('#Intent;scheme=lazyterminal;package=com.lazyterm.app;');
+    expect(intentHref).toContain('S.browser_fallback_url=');
+    // The PC shows that a phone is connecting as soon as the page opens.
+    await expect(pc.getByTestId('phone-connection')).toHaveAttribute('data-state', 'connecting', { timeout: 10_000 });
+
+    // The same page in the phone's browser: address and code are shown for typing too.
+    const browserPage = await context.newPage();
+    await browserPage.goto(payload);
+    await expect(browserPage.getByTestId('pair-address')).toHaveText(baseUrl);
+    await expect(browserPage.getByTestId('pair-code')).toHaveText(`${code.slice(0, 3)}-${code.slice(3)}`);
+    const appLink = (await browserPage.getByTestId('open-app').getAttribute('data-app-link'))!;
+    expect(appLink.startsWith('lazyterminal://pair?')).toBe(true);
+    expect(intentHref!.slice('intent://pair'.length, intentHref!.indexOf('#'))).toBe(appLink.slice('lazyterminal://pair'.length));
+    await browserPage.close();
+
+    // Android opens the app with that link (the APK passes it in as ?pair=). The app starts
+    // pointed at a wrong address with an old session saved: the link alone must pair it.
+    const phone = await context.newPage();
+    await phone.addInitScript(() => {
+      if (sessionStorage.getItem('lt-test-seeded')) return;
+      sessionStorage.setItem('lt-test-seeded', '1');
+      localStorage.setItem('lazy_terminal_host_url', 'http://127.0.0.1:1');
+      localStorage.setItem('lazy_terminal_session_token', 'stale-token-from-another-pc');
+    });
+    await phone.goto(`${baseUrl}/?view=mobile&source=apk&pair=${encodeURIComponent(appLink)}`);
+    await expect(phone.getByTestId('terminal-prompt-line')).toBeVisible({ timeout: 20_000 });
+    expect(await phone.evaluate(() => localStorage.getItem('lazy_terminal_host_url'))).toBe(baseUrl);
+    expect(new URL(phone.url()).searchParams.get('pair')).toBeNull();
+    await expect(pc.getByTestId('phone-connection')).toHaveAttribute('data-state', 'connected', { timeout: 10_000 });
+    await expect(pc.getByTestId('pairing-code')).not.toHaveText(`${code.slice(0, 3)}-${code.slice(3)}`);
+
+    // App already open and paired, then the person scans the (new) QR code again: it pairs again.
+    const firstToken = await phone.evaluate(() => localStorage.getItem('lazy_terminal_session_token'));
+    const next = await readPcQr(pc);
+    const nextCode = new URL(next.payload).searchParams.get('code')!;
+    const nextAppLink = `lazyterminal://pair?v=1&proto=http&host=127.0.0.1&port=${host.port}&code=${nextCode}`;
+    await phone.evaluate((link) => (window as unknown as { __ltHandlePairUri: (l: string) => void }).__ltHandlePairUri(link), nextAppLink);
+    await expect
+      .poll(() => phone.evaluate(() => localStorage.getItem('lazy_terminal_session_token')), { timeout: 15_000 })
+      .not.toBe(firstToken);
+    await expect(phone.getByTestId('terminal-prompt-line')).toBeVisible({ timeout: 15_000 });
+    await expect(pc.getByTestId('pairing-code')).not.toHaveText(`${nextCode.slice(0, 3)}-${nextCode.slice(3)}`);
     await context.close();
   });
 

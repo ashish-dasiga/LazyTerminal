@@ -15,8 +15,10 @@ import { QrScanner } from './QrScanner';
 import {
   announcePairing,
   formatPairingCode,
+  onPairLink,
   parsePairingPayload,
   PairingTarget,
+  takePendingPairLink,
 } from '../utils/pairingLink';
 
 export function MobileConnectionFlow() {
@@ -92,25 +94,14 @@ export function MobileConnectionFlow() {
     [connectToTarget],
   );
 
-  // QR scanned with the phone's own camera app opens lazyterminal://pair?... in this app.
+  // A QR code scanned with the phone's own camera app (or a pairing link) opened the app.
   useEffect(() => {
-    const w = window as unknown as { __ltHandlePairUri?: (uri: string) => void };
-    w.__ltHandlePairUri = (uri: string) => handlePairingText(uri);
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const pairUri = params.get('pair');
-      if (pairUri) {
-        params.delete('pair');
-        const rest = params.toString();
-        window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
-        handlePairingText(pairUri);
-      }
-    } catch {
-      // ignore malformed location
-    }
-    return () => {
-      delete w.__ltHandlePairUri;
+    const takeLink = () => {
+      const link = takePendingPairLink();
+      if (link) handlePairingText(link);
     };
+    takeLink();
+    return onPairLink(takeLink);
   }, [handlePairingText]);
 
   const handleSaveHost = () => {

@@ -16,6 +16,7 @@ import { SimpleDownloadPortal } from './screens/SimpleDownloadPortal';
 import { ReconciliationModal } from './components/ReconciliationModal';
 import { ProjectSwitchDrawer } from './components/ProjectSwitchDrawer';
 import { isDesktopShell } from './utils/platform';
+import { queuePairLink } from './utils/pairingLink';
 
 function AppContent() {
   const { 
@@ -26,8 +27,24 @@ function AppContent() {
     isWorkspacePickerOpen,
     setIsWorkspacePickerOpen,
     mobileNav,
-    setReconciliationPromptOpen
+    setReconciliationPromptOpen,
+    disconnectMobile,
   } = useRelay();
+
+  // The Android app calls this when a scanned QR code opens it while it is already running.
+  // A new scan always pairs again (it may be another PC), even if a phone session is open.
+  const connectedRef = React.useRef(connectionStep === 'connected');
+  connectedRef.current = connectionStep === 'connected';
+  useEffect(() => {
+    const w = window as unknown as { __ltHandlePairUri?: (uri: string) => void };
+    w.__ltHandlePairUri = (uri: string) => {
+      queuePairLink(uri);
+      if (connectedRef.current) disconnectMobile();
+    };
+    return () => {
+      delete w.__ltHandlePairUri;
+    };
+  }, [disconnectMobile]);
 
   // Check URL query parameters for view overrides (e.g. ?view=mobile or ?view=laptop for E2E tests)
   useEffect(() => {

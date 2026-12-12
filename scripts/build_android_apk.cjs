@@ -203,10 +203,28 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
-        String pair = pairUriFrom(intent);
-        if (pair != null && webView != null) {
-            String js = "window.__ltHandlePairUri && window.__ltHandlePairUri(" + org.json.JSONObject.quote(pair) + ")";
-            webView.evaluateJavascript(js, null);
+        final String pair = pairUriFrom(intent);
+        if (pair == null || webView == null) return;
+        // App already running: hand the link to the page. If the page isn't ready yet, reload it
+        // with the link so it pairs as soon as it starts.
+        String js = "(function(){if(window.__ltHandlePairUri){window.__ltHandlePairUri("
+            + org.json.JSONObject.quote(pair) + ");return 'ok';}return 'later';})()";
+        webView.evaluateJavascript(js, new android.webkit.ValueCallback<String>() {
+            @Override
+            public void onReceiveValue(String value) {
+                if (value == null || !value.contains("ok")) webView.loadUrl(startUrl(pair));
+            }
+        });
+    }
+
+    /** The bundled app page; with a pairing link it connects to that PC straight away. */
+    private static String startUrl(String pair) {
+        String url = "file:///android_asset/www/index.html?view=mobile&source=apk";
+        if (pair == null) return url;
+        try {
+            return url + "&pair=" + URLEncoder.encode(pair, "UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            return url;
         }
     }
 
@@ -252,10 +270,36 @@ public class MainActivity extends Activity {
             public boolean onConsoleMessage(ConsoleMessage cm) {
                 return true;
             }
+
+            // The in-app QR scanner asks for the camera. Without this the WebView silently
+            // refuses it, so the scanner could never open the camera.
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (hasCameraPermission()) {
+                            grantCamera(request);
+                        } else if (Build.VERSION.SDK_INT >= 23) {
+                            if (pendingCameraRequest != null) pendingCameraRequest.deny();
+                            pendingCameraRequest = request;
+                            requestPermissions(new String[] { Manifest.permission.CAMERA }, CAMERA_REQUEST);
+                        } else {
+                            request.deny();
+                        }
+                    }
+                });
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (pendingCameraRequest == request) pendingCameraRequest = null;
+            }
         });
 
         setContentView(webView);
-        webView.loadUrl("file:///android_asset/www/index.html?view=mobile&source=apk");
+        // Opened by a scanned QR code (camera app or the PC's /pair page): pair right away.
+        webView.loadUrl(startUrl(pairUriFrom(getIntent())));
     }
 
     @Override

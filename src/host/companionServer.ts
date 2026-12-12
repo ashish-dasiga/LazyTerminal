@@ -7,6 +7,8 @@ import { fileURLToPath } from 'url';
 import 'dotenv/config';
 import { createHostCompanion, HostCompanionContext } from './router';
 import { HostConfig } from './config';
+import { describeClientDevice, getLocalLanIp, refreshDefaultRouteIp } from './pairingManager';
+import { renderPairLandingPage, resolvePairLanding } from './pairLandingPage';
 
 const currentFilePath = typeof import.meta !== 'undefined' && import.meta.url ? fileURLToPath(import.meta.url) : (typeof __filename !== 'undefined' ? __filename : process.cwd());
 const currentDirPath = typeof __dirname !== 'undefined' ? __dirname : path.dirname(currentFilePath);
@@ -60,6 +62,23 @@ export async function startHostCompanionServer(
     });
   });
 
+  // What the PC's QR code opens when scanned with any camera app: hands the address and code
+  // to the phone app. Served to every device (it is not the phone web app).
+  app.get('/pair', (req, res) => {
+    const landing = resolvePairLanding({
+      requestHost: req.headers.host,
+      fallbackIp: getLocalLanIp(companion.config.hostBind),
+      port: companion.config.hostPort,
+      query: req.query as Record<string, unknown>,
+      hostName: os.hostname(),
+    });
+    if (landing && companion.pairing.getServerStatus() === 'running') {
+      companion.pairing.recordConnectAttempt(describeClientDevice(req.headers['user-agent']));
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).type('html').send(renderPairLandingPage(landing));
+  });
+
   app.use('/api/v1', companion.router);
 
   // Explicit JSON 404 for unknown /api/* routes so SPA fallback never returns HTML to API callers
@@ -111,6 +130,13 @@ export async function startHostCompanionServer(
         // The dashboard, QR code and connection URL must show the port actually bound
         // (port 0 / an override can differ from the configured one).
         companion.config.hostPort = boundPort;
+
+        // Pick the address on the real Wi-Fi/Ethernet adapter for the QR code; re-check now and
+        // then because laptops change networks.
+        void refreshDefaultRouteIp();
+        const routeTimer = setInterval(() => void refreshDefaultRouteIp(), 30_000);
+        routeTimer.unref?.();
+        server.on('close', () => clearInterval(routeTimer));
 
         if (!options?.silentLogger) {
           const keyEnvelope = companion.pairing.getCurrentKeyEnvelope();

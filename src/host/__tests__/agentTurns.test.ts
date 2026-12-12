@@ -4,7 +4,8 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { executeAiProviderTurn, resolveNodeRuntime, resolveWindowsExecutableSpawn } from '../aiProviders';
-import { PairingManager, buildPairingQrPayload, describeClientDevice } from '../pairingManager';
+import { PairingManager, buildPairingAppLink, buildPairingQrPayload, describeClientDevice } from '../pairingManager';
+import { renderPairLandingPage, resolvePairLanding } from '../pairLandingPage';
 import { loadHostConfig } from '../config';
 import { createHostLogger } from '../logger';
 import { parsePairingPayload } from '../../utils/pairingLink';
@@ -162,6 +163,33 @@ describe('Pairing QR payload and phone connection state', () => {
       assert.equal(parsed.target.code, '123456');
       assert.equal(parsed.target.hostName, 'MY-PC');
     }
+  });
+
+  it('QR payload is a plain http link to the PC (any camera app can open it)', () => {
+    const payload = buildPairingQrPayload({ ip: '192.168.1.20', port: 9871, pairingKey: '123-456', hostName: 'MY-PC' });
+    assert.equal(payload, 'http://192.168.1.20:9871/pair?v=1&code=123456&name=MY-PC');
+    const app = buildPairingAppLink({ ip: '192.168.1.20', port: 9871, pairingKey: '123-456', hostName: 'MY-PC' });
+    const parsed = parsePairingPayload(app);
+    assert.ok(parsed.ok && parsed.target.hostUrl === 'http://192.168.1.20:9871' && parsed.target.code === '123456');
+  });
+
+  it('PC /pair page hands the address the phone used and the QR code to the app, and nothing else', () => {
+    const base = { fallbackIp: '192.168.1.20', port: 9871, hostName: 'MY-PC' };
+    const landing = resolvePairLanding({ ...base, requestHost: '10.0.0.7:9871', query: { code: '654321', name: 'Desk' } });
+    assert.ok(landing);
+    assert.equal(landing!.address, 'http://10.0.0.7:9871');
+    assert.ok(landing!.intentLink.startsWith('intent://pair?'));
+    assert.ok(landing!.intentLink.includes('host=10.0.0.7') && landing!.intentLink.includes('code=654321'));
+    assert.ok(landing!.intentLink.includes(';package=com.lazyterm.app;'));
+    // A public Host header is never put in the link; the PC's own LAN address is used.
+    const pub = resolvePairLanding({ ...base, requestHost: 'evil.example.com', query: { code: '654321' } });
+    assert.equal(pub!.address, 'http://192.168.1.20:9871');
+    // No code in the link: no code on the page (the page never reveals the PC's current code).
+    assert.equal(resolvePairLanding({ ...base, requestHost: '10.0.0.7', query: {} }), null);
+    assert.equal(resolvePairLanding({ ...base, requestHost: '10.0.0.7', query: { code: '12' } }), null);
+    const html = renderPairLandingPage(resolvePairLanding({ ...base, requestHost: '10.0.0.7', query: { code: '654321', name: '<script>x' } }));
+    assert.ok(!html.includes('<script>x'));
+    assert.ok(!renderPairLandingPage(null).includes('intent://'));
   });
 
   it('phone parser rejects foreign or malformed QR codes', () => {

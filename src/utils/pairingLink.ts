@@ -151,3 +151,56 @@ export async function announcePairing(hostUrl: string, timeoutMs = 5000): Promis
     clearTimeout(timer);
   }
 }
+
+/*
+ * Pairing links that arrive from outside the app (the phone's camera app opened a QR code, or
+ * the PC's /pair page opened the app). They can arrive while the app is still starting or is
+ * paired with a PC already, so they wait here until the connect screen takes them.
+ */
+let pendingPairLink: string | null = null;
+const pairLinkListeners = new Set<() => void>();
+
+export function queuePairLink(link: string): void {
+  if (!link || link.length > 512) return;
+  pendingPairLink = link;
+  pairLinkListeners.forEach((listener) => listener());
+}
+
+export function takePendingPairLink(): string | null {
+  const link = pendingPairLink;
+  pendingPairLink = null;
+  return link;
+}
+
+export function hasPendingPairLink(): boolean {
+  return pendingPairLink !== null;
+}
+
+export function onPairLink(listener: () => void): () => void {
+  pairLinkListeners.add(listener);
+  return () => {
+    pairLinkListeners.delete(listener);
+  };
+}
+
+/**
+ * Reads a pairing link the app was opened with (?pair=<link>), removes it from the address bar
+ * so a reload doesn't pair again, and queues it. Runs before the app first renders.
+ * Returns true when a valid pairing link was found.
+ */
+export function captureStartupPairLink(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const link = params.get('pair');
+    if (!link) return false;
+    params.delete('pair');
+    const rest = params.toString();
+    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
+    queuePairLink(link);
+    return parsePairingPayload(link).ok;
+  } catch {
+    // ignore a malformed address
+    return false;
+  }
+}
