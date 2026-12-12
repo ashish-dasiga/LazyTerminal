@@ -1938,12 +1938,15 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       // The command echo is already appended locally on submit; don't render the host's copy
       // twice. Match every command still waiting for its echo, not just the last one: commands
       // typed quickly reach the host before the earlier echoes come back.
+      // When it arrives, move the local echo to where the host ran the command, so output stays
+      // under the command that produced it.
+      let replacesLocalEcho = false;
       if (streamLine.type === 'input') {
         const pending = pendingEchoesRef.current.get(activeSessionId) || [];
         const idx = pending.indexOf(streamLine.content);
         if (idx >= 0) {
           pending.splice(idx, 1);
-          return;
+          replacesLocalEcho = true;
         }
       }
 
@@ -1951,6 +1954,23 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         prev.map((s) => {
           if (s.id !== activeSessionId) return s;
           if (s.buffer.some((b) => b.id === streamLine.id)) return s;
+          if (replacesLocalEcho) {
+            const localIdx = s.buffer.findIndex(
+              (b) => b.type === 'input' && b.id.startsWith('in-') && b.content === streamLine.content,
+            );
+            if (localIdx >= 0) {
+              const local = s.buffer[localIdx];
+              return {
+                ...s,
+                buffer: [
+                  ...s.buffer.slice(0, localIdx),
+                  ...s.buffer.slice(localIdx + 1),
+                  { ...local, id: streamLine.id || `echo-${local.id}` },
+                ],
+              };
+            }
+            return s;
+          }
 
           return {
             ...s,

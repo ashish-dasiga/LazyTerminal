@@ -167,6 +167,14 @@ test.describe.serial('Phone flows end to end', () => {
     await expect(hello).toHaveCount(1);
     // bash lists "my-app"; PowerShell lists it at the end of a table row.
     await expect(phone.getByText(/(^|\s)my-app\s*$/)).toHaveCount(1);
+    // ...and output stays under the command that printed it, above the next command.
+    await expect
+      .poll(async () => {
+        const lsOut = await phone.getByText(/(^|\s)my-app\s*$/).boundingBox();
+        const cdRoot = await phone.getByText(isWindows ? 'cd \\' : 'cd /', { exact: true }).boundingBox();
+        return Boolean(lsOut && cdRoot && lsOut.y < cdRoot.y);
+      })
+      .toBe(true);
 
     // And back home.
     await run(`cd "${project}"`);
