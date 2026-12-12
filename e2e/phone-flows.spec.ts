@@ -80,6 +80,18 @@ test.describe.serial('Phone flows end to end', () => {
       hasTouch: true,
     });
     phone = await context.newPage();
+    if (process.env.E2E_CPU_THROTTLE) {
+      const cdp = await context.newCDPSession(phone);
+      await cdp.send('Emulation.setCPUThrottlingRate', { rate: Number(process.env.E2E_CPU_THROTTLE) });
+    }
+  });
+
+  test.afterEach(async ({}, testInfo) => {
+    // On failure, print what the phone shows: CI artifacts aren't always easy to open.
+    if (testInfo.status !== testInfo.expectedStatus && phone) {
+      const text = await phone.locator('body').innerText().catch(() => '(page closed)');
+      console.log(`--- phone screen after "${testInfo.title}" ---\n${text.slice(0, 4000)}`);
+    }
   });
 
   test.afterAll(async () => {

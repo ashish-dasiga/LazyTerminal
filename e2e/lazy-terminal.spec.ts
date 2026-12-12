@@ -138,6 +138,8 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await page.goto(`${baseUrl}/`);
     await expect(page.getByText(/Lazy Terminal/i).first()).toBeVisible();
 
+    // Phones from the earlier tests stay paired (closing a test page sends no away beacon).
+    hostServer.companion.pairing.disconnectSession();
     await page.goto(`${baseUrl}/?view=laptop`);
     await expect(page.getByTestId('pairing-qr')).toBeVisible();
     await expect(page.getByTestId('phone-connection')).toHaveAttribute('data-state', 'disconnected');
