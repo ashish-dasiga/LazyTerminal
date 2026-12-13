@@ -197,13 +197,15 @@ export function LaptopApp() {
               )}
             </div>
             <ol className="text-xs text-zinc-400 space-y-1 self-stretch list-decimal list-inside">
+              <li>Put your phone on the same Wi-Fi as this PC.</li>
               <li>
-                Install Lazy Terminal on your phone from 
-                <a href="https://ashish-dasiga.github.io/LazyTerminal/" target="_blank" rel="noreferrer" className="text-blue-400 underline">the download page</a>.
+                <span className="text-zinc-200 font-medium">Android:</span> install Lazy Terminal from{' '}
+                <a href="https://ashish-dasiga.github.io/LazyTerminal/" target="_blank" rel="noreferrer" className="text-blue-400 underline">the download page</a>, open it and tap{' '}
+                <span className="text-zinc-200 font-medium">Scan QR Code</span>.
               </li>
-              <li>Connect the phone to the same Wi-Fi as this PC, then open the app.</li>
-              <li>
-                Tap <span className="text-zinc-200 font-medium">Scan QR Code</span> and point it at this code. That&apos;s it.
+              <li data-testid="iphone-pair-hint">
+                <span className="text-zinc-200 font-medium">iPhone:</span> point the Camera app at this code. No app
+                to install.
               </li>
             </ol>
             <p className="text-[11px] text-zinc-500 self-stretch">

@@ -10,6 +10,7 @@ import { createHostCompanion, HostCompanionContext } from './router';
 import { HostConfig } from './config';
 import { describeClientDevice, getLocalLanIp, refreshDefaultRouteIp } from './pairingManager';
 import { renderPairLandingPage, resolvePairLanding } from './pairLandingPage';
+import { mountPhoneWebApp } from './phoneWebApp';
 
 const currentFilePath = typeof import.meta !== 'undefined' && import.meta.url ? fileURLToPath(import.meta.url) : (typeof __filename !== 'undefined' ? __filename : process.cwd());
 const currentDirPath = typeof __dirname !== 'undefined' ? __dirname : path.dirname(currentFilePath);
@@ -98,6 +99,8 @@ export async function startHostCompanionServer(
   const candidateDistPaths = [path.resolve(currentDirPath, '../../dist'), path.resolve(currentDirPath, '../dist'), path.resolve(currentDirPath, 'dist'), path.resolve(process.cwd(), 'dist'), path.join((process as any).resourcesPath || '', 'app', 'dist')];
   const distPath = candidateDistPaths.find((p) => p && fs.existsSync(p)) || path.resolve(currentDirPath, '../../dist');
   if (fs.existsSync(distPath)) {
+    // iPhone and other phones without the Android app open the phone web app at /phone/.
+    mountPhoneWebApp(app, distPath);
     if (options?.pcOnly) {
       app.use((req, res, next) => {
         const ip = (req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
@@ -108,7 +111,7 @@ export async function startHostCompanionServer(
         res
           .status(404)
           .type('text/plain')
-          .send('Lazy Terminal PC host. Use the Lazy Terminal Android app to connect to this PC.');
+          .send('Lazy Terminal PC host. Use the Lazy Terminal Android app, or open /phone/ on an iPhone, to connect to this PC.');
       });
     }
     app.use(express.static(distPath));
