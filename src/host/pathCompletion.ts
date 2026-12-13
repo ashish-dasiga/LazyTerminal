@@ -62,8 +62,8 @@ export function completePathLine(
   let base = typedDir;
   if (base.startsWith('~') && opts.home !== undefined) base = opts.home + base.slice(1);
   else if (base.startsWith('~')) base = (process.env.USERPROFILE || process.env.HOME || '') + base.slice(1);
-  const pathApi = isWin ? path.win32 : path.posix;
-  const searchDir = base ? pathApi.resolve(workingDir, base) : workingDir;
+  // Resolve with the real OS rules: the folder is on this PC.
+  const searchDir = base ? path.resolve(workingDir, base) : workingDir;
 
   let entries: fs.Dirent[] = [];
   try {
