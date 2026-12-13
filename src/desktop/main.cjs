@@ -91,7 +91,7 @@ async function startBackend() {
         hostBind: '0.0.0.0',
         hostPort: companionPort,
         // No defaultWorkspaceRoot: the host starts in the user's home folder, not the install folder.
-      }, { pcOnly: true });
+      }, { pcOnly: true, rememberPhones: process.env.LAZY_TERMINAL_REMEMBER_PHONES !== '0' });
       companionPort = runningServer.port;
       console.log(`[LazyTerminal Desktop] Internal companion server started on port ${companionPort}`);
     } else {

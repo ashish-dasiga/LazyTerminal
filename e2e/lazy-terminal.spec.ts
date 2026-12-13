@@ -72,10 +72,10 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await pairAndConnect(page);
 
     await page.locator('nav button[title="More"]').click();
-    await expect(page.getByText('More Options & Offline Engine')).toBeVisible();
+    await expect(page.getByText('AI CLI Tools')).toBeVisible();
 
     await page.getByRole('button', { name: /Go Offline/i }).click();
-    await expect(page.getByRole('button', { name: /Reconnect PC/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /^Reconnect$/i })).toBeVisible();
 
     await page.locator('nav button[title="Terminal"]').click();
     const termInput = page.locator('input[placeholder*="Draft command"]');
@@ -100,7 +100,7 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await expect(page.getByText('Buffered locally (PC offline)').first()).toBeVisible();
 
     await page.locator('nav button[title="More"]').click();
-    await page.getByRole('button', { name: /Reconnect PC/i }).click();
+    await page.getByRole('button', { name: /^Reconnect$/i }).click();
 
     await expect(
       page.getByRole('heading', { name: 'PC Reconnected: State Synchronization' })
@@ -126,7 +126,7 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await expect(page.getByText(/Preview/i).first()).toBeVisible();
 
     await page.locator('nav button[title="More"]').click();
-    await expect(page.getByText('More Options & Offline Engine')).toBeVisible();
+    await expect(page.getByText('AI CLI Tools')).toBeVisible();
 
     await page.locator('nav button[title="Terminal"]').click();
     await expect(page.getByTestId('terminal-prompt-line')).toBeVisible();

@@ -467,7 +467,7 @@ test.describe.serial('Lazy Terminal — Real Windows Host & Mobile UI End-to-End
 
     // Reconnect PC -> modal must open WITHOUT auto-executing the queued command
     await page.locator('nav button[title="More"]').click();
-    await page.getByRole('button', { name: /Reconnect PC/i }).click();
+    await page.getByRole('button', { name: /^Reconnect( PC)?$/i }).click();
     await expect(
       page.getByRole('heading', { name: 'PC Reconnected: State Synchronization' })
     ).toBeVisible();

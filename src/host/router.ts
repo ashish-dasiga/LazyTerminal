@@ -27,11 +27,21 @@ import {
   loadGithubToken,
   MissingDeleteScopeError,
   signInWithLocalGithub,
+  startGithubDeviceLogin,
+  getGithubDeviceLogin,
+  cancelGithubDeviceLogin,
 } from './githubConnector';
 import { validateSafePath } from '../server/fsSecurity';
 import { fsRouter } from '../server/fsRoutes';
 import { gitRouter } from '../server/gitRoutes';
 import { shreyaRouter } from '../server/shreyaRouter';
+import { previewProxy } from './previewProxy';
+import {
+  DEFAULT_CLAUDE_ALLOWED_TOOLS,
+  grantToolsOnce,
+  readAiPermissionSettings,
+  updateAiPermissionSettings,
+} from './aiPermissions';
 import { createWorkspaceRouter } from './workspaceRoutes';
 
 export interface HostCompanionContext {
@@ -71,9 +81,18 @@ export function extractSessionToken(req: Request): string | undefined {
   return undefined;
 }
 
+/** The PC app's own data folder (same place as github.json and ai-permissions.json). */
+function appDataDir(): string {
+  if (process.env.LAZY_TERMINAL_DATA_DIR) return process.env.LAZY_TERMINAL_DATA_DIR;
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'LazyTerminal');
+  }
+  return path.join(os.homedir(), '.config', 'lazy-terminal');
+}
+
 export function createHostCompanion(
   customConfig?: Partial<HostConfig>,
-  options?: { silentLogger?: boolean; nowFn?: () => number }
+  options?: { silentLogger?: boolean; nowFn?: () => number; rememberPhones?: boolean }
 ): HostCompanionContext {
   const baseConfig = loadHostConfig();
   const config: HostConfig = {
@@ -87,7 +106,11 @@ export function createHostCompanion(
   // Fixed at startup so opening a project doesn't make the next clone land inside that project.
   const githubCloneHome = path.join(config.defaultWorkspaceRoot, 'GitHub');
   const logger = createHostLogger({ silent: options?.silentLogger });
-  const pairing = new PairingManager(config, logger, { nowFn: options?.nowFn });
+  const pairing = new PairingManager(config, logger, {
+    nowFn: options?.nowFn,
+    // The real PC app remembers paired phones, so a PC restart or a Wi-Fi drop doesn't need a new QR scan.
+    rememberedPhonesFile: options?.rememberPhones ? path.join(appDataDir(), 'paired-phones.json') : undefined,
+  });
   loadStoredApiKeys();
   loadGithubToken();
   const terminal = new TerminalSessionManager(config, logger);
@@ -141,6 +164,8 @@ export function createHostCompanion(
       return;
     }
 
+    // Devices that are paired may open the PC's web previews (see previewProxy).
+    previewProxy.allowAddress(req.socket.remoteAddress);
     next();
   };
 
@@ -287,6 +312,8 @@ export function createHostCompanion(
       });
       return;
     }
+    // A disconnected phone must pair again before it can open previews too.
+    previewProxy.revokeAll();
     res.status(200).json({ disconnected: pairing.disconnectPhoneById(String(req.params.id)) });
   });
 
@@ -486,6 +513,44 @@ export function createHostCompanion(
   );
   router.post('/pty/execute', requireSessionAuth, handleExecuteCommand);
 
+  // Claude Code tool approvals from the phone (see aiPermissions.ts).
+  router.get('/ai/permissions', requireSessionAuth, (_req: Request, res: Response) => {
+    res.status(200).json({ ...readAiPermissionSettings(), defaultAllowedTools: DEFAULT_CLAUDE_ALLOWED_TOOLS });
+  });
+  router.post('/ai/permissions', requireSessionAuth, (req: Request, res: Response) => {
+    const tools: string[] = Array.isArray(req.body?.tools) ? req.body.tools.map(String).slice(0, 20) : [];
+    const scope = req.body?.scope;
+    if (scope === 'once') {
+      grantToolsOnce(tools);
+      res.status(200).json({ ...readAiPermissionSettings(), defaultAllowedTools: DEFAULT_CLAUDE_ALLOWED_TOOLS });
+      return;
+    }
+    try {
+      const next = updateAiPermissionSettings({
+        claudeMode: req.body?.claudeMode,
+        allowTools: scope === 'always' ? tools : undefined,
+        removeTools: Array.isArray(req.body?.removeTools) ? req.body.removeTools.map(String) : undefined,
+      });
+      res.status(200).json({ ...next, defaultAllowedTools: DEFAULT_CLAUDE_ALLOWED_TOOLS });
+    } catch (err) {
+      res.status(500).json({
+        error: { code: 'SAVE_FAILED', message: err instanceof Error ? err.message : String(err), retryable: true },
+      });
+    }
+  });
+
+  // Explorer and terminal share one folder: the phone moves the shell here without echoing a cd.
+  router.post('/pty/sessions/:id/cwd', requireSessionAuth, (req: Request, res: Response) => {
+    const result = terminal.setWorkingDir(String(req.params.id), String(req.body?.workingDir || ''));
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: { code: result.status === 409 ? 'SESSION_BUSY' : 'PATH_NOT_ALLOWED', message: result.error, retryable: false },
+      });
+      return;
+    }
+    res.status(200).json({ sessionId: req.params.id, workingDir: result.workingDir });
+  });
+
   router.post(
     '/pty/sessions/:id/signal',
     requireSessionAuth,
@@ -643,6 +708,18 @@ export function createHostCompanion(
     }
   });
 
+  // Sign in (or allow deleting repositories) with a one-time GitHub code, entered on the phone.
+  router.post('/github/device-login', requireSessionAuth, (req: Request, res: Response) => {
+    res.json(startGithubDeviceLogin({ deleteRepos: req.body?.deleteRepos !== false }));
+  });
+  router.get('/github/device-login', requireSessionAuth, (_req: Request, res: Response) => {
+    res.json(getGithubDeviceLogin() || { state: 'none' });
+  });
+  router.delete('/github/device-login', requireSessionAuth, (_req: Request, res: Response) => {
+    cancelGithubDeviceLogin();
+    res.json({ state: 'none' });
+  });
+
   router.get('/github/repos', requireSessionAuth, async (_req: Request, res: Response) => {
     try {
       res.json({ repos: await listGithubRepos() });
@@ -742,6 +819,7 @@ export function createHostCompanion(
     terminal,
     router,
     shutdown: () => {
+      pairing.flushRememberedPhones();
       cancelAllLogins();
       terminal.shutdownAll();
     },

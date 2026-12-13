@@ -1,0 +1,264 @@
+import { test, expect, Page, BrowserContext } from '@playwright/test';
+import fs from 'fs';
+import http from 'http';
+import net from 'net';
+import os from 'os';
+import path from 'path';
+import { startHostCompanionServer, RunningHostServer } from '../src/host/companionServer';
+
+/**
+ * The phone features that have to work together, end to end against a real host:
+ *  - the terminal and the Explorer stay on the same folder, both ways;
+ *  - Preview opens a web app that only listens on the PC's localhost (through the PC app),
+ *    including one started outside the app;
+ *  - Claude Code may run commands from the phone without a prompt, and any other tool it is
+ *    denied shows Allow buttons on the phone instead of failing silently;
+ *  - the PC going away: the phone shows it is offline, queues commands, and reconnects by itself
+ *    when the PC app comes back (no new QR scan), still asking before running queued commands.
+ * Runs on Linux, Windows and macOS runners. Screenshots go to test-results/e2e-screens/.
+ */
+
+const SHOTS = path.resolve(process.cwd(), 'test-results', 'e2e-screens');
+const FAKE_CLI_SRC = path.resolve(process.cwd(), 'e2e', 'fixtures', 'fake-cli');
+const isWindows = process.platform === 'win32';
+
+function freePort(): Promise<number> {
+  return new Promise((resolve) => {
+    const srv = net.createServer();
+    srv.listen(0, '127.0.0.1', () => {
+      const port = (srv.address() as net.AddressInfo).port;
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+test.describe.serial('Connected features', () => {
+  let host: RunningHostServer;
+  let hostPort = 0;
+  let baseUrl = '';
+  let tempRoot = '';
+  let project = '';
+  let context: BrowserContext;
+  let phone: Page;
+  let outsideServer: http.Server | null = null;
+  // The phone app's own files, served apart from the PC (like the Android app, which bundles them),
+  // so the app still opens while the PC is off.
+  let appServer: http.Server | null = null;
+  let appUrl = '';
+  const saved: Record<string, string | undefined> = {};
+  const shot = (name: string) => phone.screenshot({ path: path.join(SHOTS, `${name}.png`) });
+
+  const startHost = () =>
+    startHostCompanionServer(
+      { hostBind: '127.0.0.1', hostPort, defaultWorkspaceRoot: project },
+      { silentLogger: true, rememberPhones: true },
+    );
+
+  test.beforeAll(async ({ browser }) => {
+    fs.mkdirSync(SHOTS, { recursive: true });
+    tempRoot = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'lt-conn-'));
+    project = path.join(tempRoot, 'web-app');
+    fs.mkdirSync(path.join(project, 'src', 'components'), { recursive: true });
+    fs.writeFileSync(path.join(project, 'src', 'components', 'Button.tsx'), 'export const Button = 1;\n');
+    fs.writeFileSync(path.join(project, 'README.md'), '# web-app\n');
+    // A tiny web app that, like Vite, only listens on localhost and rejects other Host headers.
+    fs.writeFileSync(
+      path.join(project, 'server.cjs'),
+      `const http = require('http');
+const port = Number(process.env.PORT || 5199);
+http.createServer((req, res) => {
+  if (!/^localhost(:\\d+)?$/.test(req.headers.host || '')) { res.writeHead(403); return res.end('Blocked host'); }
+  res.writeHead(200, { 'content-type': 'text/html' });
+  res.end('<h1 id="hello">HELLO_FROM_PC_WEB_APP</h1>');
+}).listen(port, '127.0.0.1');
+`,
+    );
+
+    const fakeBin = path.join(tempRoot, 'bin');
+    fs.mkdirSync(fakeBin);
+    fs.copyFileSync(path.join(FAKE_CLI_SRC, 'claude.cjs'), path.join(fakeBin, 'claude.cjs'));
+    const launcher = isWindows ? 'claude.cmd' : 'claude';
+    fs.copyFileSync(path.join(FAKE_CLI_SRC, launcher), path.join(fakeBin, launcher));
+    if (!isWindows) fs.chmodSync(path.join(fakeBin, launcher), 0o755);
+    for (const k of ['PATH', 'Path', 'LAZY_TERMINAL_DATA_DIR', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'LAZY_TERMINAL_HOST_IP', 'CLAUDE_CONFIG_DIR', 'LAZY_TERMINAL_PREVIEW_PROXY_PORT']) {
+      saved[k] = process.env[k];
+    }
+    const pathKey = isWindows && process.env.Path !== undefined ? 'Path' : 'PATH';
+    process.env[pathKey] = `${fakeBin}${path.delimiter}${process.env[pathKey]}`;
+    process.env.LAZY_TERMINAL_DATA_DIR = path.join(tempRoot, 'data');
+    process.env.LAZY_TERMINAL_HOST_IP = '127.0.0.1';
+    delete process.env.ANTHROPIC_API_KEY;
+    delete process.env.CLAUDE_CODE_OAUTH_TOKEN;
+    // Claude Code is signed in on this PC (stand-in credentials, never the real ~/.claude).
+    process.env.CLAUDE_CONFIG_DIR = path.join(tempRoot, 'claude-config');
+    fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
+    fs.writeFileSync(path.join(process.env.CLAUDE_CONFIG_DIR, '.credentials.json'), '{}');
+
+    hostPort = await freePort();
+    host = await startHost();
+    baseUrl = `http://127.0.0.1:${host.port}`;
+
+    context = await browser.newContext({ viewport: { width: 412, height: 860 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    const dist = path.resolve(process.cwd(), 'dist');
+    appServer = http.createServer((req, res) => {
+      const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      let file = path.join(dist, urlPath);
+      if (!file.startsWith(dist) || !fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(dist, 'index.html');
+      const ext = path.extname(file);
+      const type = ext === '.js' ? 'text/javascript' : ext === '.css' ? 'text/css' : ext === '.html' ? 'text/html' : 'application/octet-stream';
+      res.writeHead(200, { 'content-type': type });
+      fs.createReadStream(file).pipe(res);
+    });
+    await new Promise<void>((r) => appServer!.listen(0, '127.0.0.1', () => r()));
+    appUrl = `http://127.0.0.1:${(appServer.address() as net.AddressInfo).port}`;
+
+    phone = await context.newPage();
+    await phone.goto(`${appUrl}/?view=mobile`);
+    await phone.getByLabel('Host PC Address').fill(baseUrl);
+    await phone.getByLabel('Pairing Code').fill(host.companion.pairing.getCurrentKeyEnvelope().pairingKey);
+    await phone.getByRole('button', { name: 'Connect to PC' }).click();
+    await expect(phone.getByTestId('terminal-prompt-line')).toBeVisible({ timeout: 15_000 });
+  });
+
+  test.afterEach(async ({}, testInfo) => {
+    if (testInfo.status !== testInfo.expectedStatus && phone) {
+      const text = await phone.locator('body').innerText().catch(() => '(page closed)');
+      console.log(`--- phone screen after "${testInfo.title}" ---\n${text.slice(0, 4000)}`);
+    }
+  });
+
+  test.afterAll(async () => {
+    await context?.close();
+    outsideServer?.close();
+    appServer?.close();
+    await host?.close();
+    for (const [k, v] of Object.entries(saved)) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+    if (tempRoot) fs.rmSync(tempRoot, { recursive: true, force: true });
+  });
+
+  const terminalInput = () => phone.locator('input[placeholder*="Run command on"]');
+  const run = async (cmd: string) => {
+    await terminalInput().fill(cmd);
+    await terminalInput().press('Enter');
+  };
+
+  test('cd in the terminal moves the Explorer, and opening a folder in the Explorer moves the terminal', async () => {
+    const prompt = phone.getByTestId('terminal-prompt-line');
+    await run('cd src');
+    await expect(prompt).toContainText(/src\s*[>$]/);
+
+    await phone.locator('nav button[title="Explorer"]').click();
+    await expect(phone.getByTestId('explorer-breadcrumb')).toContainText('src');
+    await expect(phone.getByTestId('explorer-item-components')).toBeVisible();
+    await expect(phone.getByTestId('explorer-terminal-link')).toHaveAttribute('data-linked', 'true');
+    await shot('10-explorer-follows-terminal');
+
+    // Open a folder in the Explorer: the shell goes there too, without an echoed cd.
+    await phone.getByTestId('explorer-item-components').click();
+    await expect(phone.getByTestId('explorer-item-Button.tsx')).toBeVisible();
+    await expect(phone.getByTestId('explorer-terminal-link')).toHaveAttribute('data-linked', 'true');
+    await phone.getByTestId('explorer-terminal-link').click();
+    await expect(prompt).toContainText(/components\s*[>$]/);
+    await run(isWindows ? '(Get-Location).Path' : 'pwd');
+    await expect(phone.getByText(new RegExp(`components\\s*$`)).last()).toBeVisible();
+    await run('ls');
+    await expect(phone.getByText(/Button\.tsx/).last()).toBeVisible();
+    await shot('11-terminal-follows-explorer');
+
+    // Back to the project root from the breadcrumb, and the shell follows.
+    await phone.locator('nav button[title="Explorer"]').click();
+    await phone.getByTestId('explorer-breadcrumb').getByRole('button', { name: 'web-app' }).click();
+    await expect(phone.getByTestId('explorer-item-server.cjs')).toBeVisible();
+    await phone.locator('nav button[title="Terminal"]').click();
+    await expect(prompt).toContainText(/web-app\s*[>$]/);
+  });
+
+  test('Preview opens a localhost-only web app on the phone, through the PC app', async () => {
+    await phone.locator('nav button[title="Preview"]').click();
+    await phone.getByTestId('preview-command').fill('node server.cjs');
+    await phone.getByTestId('preview-port').fill('5199');
+    await phone.getByTestId('preview-start').click();
+    await expect(phone.getByTestId('preview-server-5199')).toBeVisible({ timeout: 20_000 });
+    const frame = phone.frameLocator('[data-testid="preview-iframe"]');
+    await expect(frame.locator('#hello')).toHaveText('HELLO_FROM_PC_WEB_APP', { timeout: 30_000 });
+    await shot('12-preview-web-app');
+
+    // The app itself only answers on localhost with a localhost Host header...
+    const proxied = await phone.getByTestId('preview-iframe').getAttribute('src');
+    expect(proxied).not.toContain(':5199');
+    // ...and an app started outside Lazy Terminal (e.g. in a terminal) shows up by itself.
+    outsideServer = http.createServer((_req, res) => res.end('<p id="outside">STARTED_IN_TERMINAL</p>'));
+    await new Promise<void>((r) => outsideServer!.listen(8008, '127.0.0.1', () => r()));
+    await phone.getByTestId('preview-refresh').click();
+    await phone.getByTestId('preview-server-8008').click({ timeout: 20_000 });
+    await expect(phone.frameLocator('[data-testid="preview-iframe"]').locator('#outside')).toHaveText('STARTED_IN_TERMINAL', {
+      timeout: 20_000,
+    });
+
+    // Stop the one started from the phone.
+    await phone.getByTestId('preview-server-5199').click();
+    await phone.getByTestId('preview-stop').click();
+    await expect(phone.getByTestId('preview-server-5199')).toHaveCount(0, { timeout: 20_000 });
+  });
+
+  test('Claude runs commands without asking; other tools get Allow buttons on the phone', async () => {
+    await phone.locator('nav button[title="Terminal"]').click();
+    await phone.getByTestId('session-switcher-btn').click();
+    await phone.getByTestId('session-option-claude').click();
+    const input = phone.locator('input[placeholder*="Message"]');
+
+    // Running python goes through the shell tool, which phone prompts may use without a prompt.
+    await input.fill('run python --version');
+    await input.press('Enter');
+    await expect(phone.getByText(/TOOL_RAN (Bash|PowerShell)/).last()).toBeVisible({ timeout: 30_000 });
+    await expect(phone.getByTestId('ai-permission-card')).toHaveCount(0);
+
+    // A connector tool (Gmail) is denied in print mode: the phone asks instead of failing silently.
+    await input.fill('send a mail to my friend saying hello');
+    await input.press('Enter');
+    const card = phone.getByTestId('ai-permission-card');
+    await expect(card).toContainText('Gmail', { timeout: 30_000 });
+    await shot('13-ai-permission-card');
+    await card.getByTestId('ai-permission-allow-once').click();
+    await expect(phone.getByText('TOOL_RAN mcp__claude_ai_Gmail__send_message').last()).toBeVisible({ timeout: 30_000 });
+    // "Once" really was once: it isn't saved on the PC.
+    const saved = JSON.parse(
+      fs.existsSync(path.join(tempRoot, 'data', 'ai-permissions.json'))
+        ? fs.readFileSync(path.join(tempRoot, 'data', 'ai-permissions.json'), 'utf8')
+        : '{"claudeAllowedTools":[]}',
+    );
+    expect(saved.claudeAllowedTools).toEqual([]);
+  });
+
+  test('PC goes offline: the phone says so, queues commands, and reconnects by itself', async () => {
+    await phone.getByTestId('session-switcher-btn').click();
+    await phone.getByTestId('session-option-powershell').click();
+    await expect(phone.getByTestId('pc-status')).toHaveAttribute('data-online', 'true');
+
+    await host.close();
+    await expect(phone.getByTestId('offline-banner')).toBeVisible({ timeout: 30_000 });
+    await expect(phone.getByTestId('pc-status')).toHaveAttribute('data-online', 'false');
+    const draft = phone.locator('input[placeholder*="Draft command"]');
+    await draft.fill('echo QUEUED_WHILE_OFFLINE');
+    await draft.press('Enter');
+    await expect(phone.getByText(/queued #01/i)).toBeVisible();
+    await shot('14-offline');
+
+    // Reloading while the PC is off keeps the phone paired (offline mode), not the pairing screen.
+    await phone.reload();
+    await expect(phone.getByTestId('offline-banner')).toBeVisible({ timeout: 20_000 });
+    await expect(phone.getByRole('heading', { name: /Connect to/ })).toHaveCount(0);
+
+    // The PC app starts again: same phone token still works, no new QR scan.
+    host = await startHost();
+    await expect(phone.getByTestId('offline-banner')).toHaveCount(0, { timeout: 30_000 });
+    await expect(phone.getByTestId('pc-status')).toHaveAttribute('data-online', 'true');
+    await expect(phone.getByRole('heading', { name: /Connect to/ })).toHaveCount(0);
+    // Queued commands never run by themselves: they wait for approval.
+    await expect(phone.getByText('QUEUED_WHILE_OFFLINE', { exact: true })).toHaveCount(0);
+    await shot('15-back-online');
+  });
+});

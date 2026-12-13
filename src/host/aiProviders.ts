@@ -1,4 +1,10 @@
 import { spawn, spawnSync, ChildProcess } from 'child_process';
+import {
+  claudePermissionArgs,
+  PERMISSION_REQUEST_MARKER,
+  PermissionDenial,
+  summarizeToolInput,
+} from './aiPermissions';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -689,11 +695,9 @@ async function runClaudePromptTurn(
     'stream-json',
     '--verbose',
     ...plan.modelArgs,
-    // Print mode cannot show approval prompts on the phone, so without a permission mode every
-    // file edit is silently refused. acceptEdits lets Claude edit files in the workspace while
-    // shell commands still need approval. Override with LAZY_TERMINAL_CLAUDE_PERMISSION_MODE.
-    '--permission-mode',
-    process.env.LAZY_TERMINAL_CLAUDE_PERMISSION_MODE || 'acceptEdits',
+    // Print mode cannot show Claude's own approval prompts, so pre-approve shell commands and file
+    // edits, and send anything else Claude gets denied to the phone for approval (aiPermissions.ts).
+    ...claudePermissionArgs(),
     ...(opts.providerSessionId ? ['--resume', opts.providerSessionId] : []),
   ];
   const spec = resolveWindowsExecutableSpawn(opts.executablePath, cliArgs);
@@ -759,6 +763,19 @@ async function runClaudePromptTurn(
 
         if (evt.type === 'result') {
           const isError = Boolean(evt.is_error);
+          if (Array.isArray(evt.permission_denials) && evt.permission_denials.length > 0) {
+            const seen = new Set<string>();
+            const denials: PermissionDenial[] = [];
+            for (const d of evt.permission_denials) {
+              const tool = typeof d?.tool_name === 'string' ? d.tool_name : '';
+              if (!tool || seen.has(tool)) continue;
+              seen.add(tool);
+              denials.push({ tool, detail: redactSecrets(summarizeToolInput(d.tool_input)) });
+            }
+            if (denials.length > 0) {
+              opts.onLine('system', `${PERMISSION_REQUEST_MARKER}${JSON.stringify({ provider: 'claude', denials })}`);
+            }
+          }
           if (isError) sawTurnError = true;
           if (typeof evt.result === 'string' && evt.result.trim()) {
             const cleanResult = redactSecrets(evt.result).trim();

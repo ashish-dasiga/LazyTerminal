@@ -46,7 +46,7 @@ export function BottomNavigation() {
   ];
 
   return (
-    <nav className="bg-[#16181e] border-t border-[#252831] px-2 py-1 z-30 shrink-0 select-none">
+    <nav className="bg-[#13151a] border-t border-white/[0.06] px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] z-30 shrink-0 select-none">
       <div className="grid grid-cols-5 items-center max-w-md mx-auto">
         {tabs.map((tab) => {
           const isActive = mobileNav === tab.id;
@@ -55,22 +55,22 @@ export function BottomNavigation() {
             <button
               key={tab.id}
               onClick={() => setMobileNav(tab.id)}
-              className={`flex flex-col items-center justify-center min-h-[42px] py-0.5 rounded transition-colors cursor-pointer relative ${
+              className={`flex flex-col items-center justify-center min-h-[48px] py-1 rounded-xl transition-colors cursor-pointer relative ${
                 isActive
-                  ? 'text-blue-400 font-medium'
-                  : 'text-zinc-400 hover:text-zinc-200'
+                  ? 'text-blue-300 font-medium'
+                  : 'text-zinc-500 hover:text-zinc-200'
               }`}
               title={tab.label}
             >
-              <div className="relative">
+              <div className={`relative px-4 py-1 rounded-full transition-colors ${isActive ? 'bg-blue-500/15' : ''}`}>
                 {tab.icon}
                 {tab.badge && (
-                  <span className="absolute -top-1 -right-2.5 min-w-[14px] h-[14px] px-1 bg-amber-500/20 text-amber-300 border border-amber-600/40 font-mono font-semibold text-[8.5px] rounded-full flex items-center justify-center">
+                  <span className="absolute -top-0.5 right-1.5 min-w-[14px] h-[14px] px-1 bg-amber-500/20 text-amber-300 border border-amber-600/40 font-mono font-semibold text-[8.5px] rounded-full flex items-center justify-center">
                     {tab.badge}
                   </span>
                 )}
               </div>
-              <span className="text-[10px] tracking-tight mt-1">
+              <span className="text-[10.5px] tracking-tight mt-0.5">
                 {tab.label}
               </span>
             </button>

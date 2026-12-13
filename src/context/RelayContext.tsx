@@ -229,6 +229,32 @@ export function workspaceInfoToProject(
   };
 }
 
+/** Join a workspace path and a '/'-separated sub folder using the workspace's own separator. */
+export function joinHostPath(base: string, subDir: string): string {
+  if (!subDir) return base;
+  const sep = base.includes('\\') || /^[A-Za-z]:/.test(base) ? '\\' : '/';
+  return `${base.replace(/[\\/]+$/, '')}${sep}${subDir.split('/').filter(Boolean).join(sep)}`;
+}
+
+function normalizeHostPath(p: string): string {
+  const n = (p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  return n || (/^[\\/]/.test(p || '') ? '/' : '');
+}
+
+/** Sub folder of `child` inside `base` ('' when equal), or null when it is outside. */
+export function relativeHostPath(base: string, child: string): string | null {
+  const b = normalizeHostPath(base);
+  const c = normalizeHostPath(child);
+  if (!b || !c) return null;
+  if (c === b) return '';
+  const prefix = b.endsWith('/') ? b : `${b}/`;
+  if (!c.startsWith(prefix)) return null;
+  // Keep the original casing of the folder names.
+  return child.replace(/\\/g, '/').replace(/\/+$/, '').slice(prefix.length);
+}
+
+const SHELL_SESSION_TYPES = new Set(['powershell', 'cmd', 'bash']);
+
 interface RelayContextType {
   // Dual frontend switcher
   activeFrontend: 'portal' | 'mobile' | 'laptop';
@@ -286,6 +312,11 @@ interface RelayContextType {
   loadFileContent: (filePath: string) => Promise<string>;
   refreshFiles: (subDir?: string) => Promise<void>;
   deleteProjectFile: (filePath: string, subDir?: string) => Promise<void>;
+  /** Folder the Explorer shows, relative to the workspace ('' = workspace root, '/'-separated). */
+  explorerSubDir: string;
+  setExplorerSubDir: (subDir: string) => void;
+  /** Absolute folder shared by the Explorer and the terminal. */
+  currentFolder: string;
   gitStatus: GitStatusResponse | null;
   refreshGitStatus: () => Promise<void>;
 
@@ -445,8 +476,30 @@ export function RelayProvider({ children }: { children: ReactNode }) {
   const fileHashesRef = useRef<Record<string, string>>({});
   const clearFileError = useCallback(() => setFileError(null), []);
 
+  const deviceOnlineRef = useRef(device.isOnline);
+  deviceOnlineRef.current = device.isOnline;
   const activeProject = projects.find((p) => p.id === activeProjectId) || projects[0] || REAL_PLACEHOLDER_PROJECT;
   const activeSession = sessions.find((s) => s.id === activeSessionId) || sessions[0] || REAL_INITIAL_SESSIONS[0];
+
+  // The Explorer and the terminal share one folder (see the sync effects further down).
+  // Keyed by workspace so switching workspaces always starts at the new workspace's root.
+  const [explorerLocation, setExplorerLocation] = useState<{ projectPath: string; subDir: string }>({
+    projectPath: '',
+    subDir: '',
+  });
+  const explorerSubDir =
+    explorerLocation.projectPath === activeProject.path ? explorerLocation.subDir : '';
+  const currentFolder = joinHostPath(activeProject.path, explorerSubDir);
+  const activeProjectPathRef = useRef(activeProject.path);
+  activeProjectPathRef.current = activeProject.path;
+  const setExplorerSubDir = useCallback(
+    (subDir: string) =>
+      setExplorerLocation({
+        projectPath: activeProjectPathRef.current,
+        subDir: subDir.split('/').filter(Boolean).join('/'),
+      }),
+    [],
+  );
 
   // Helper map for installed CLIs
   const installedCliMap = cliTools.reduce<Record<string, boolean>>((acc, tool) => {
@@ -604,12 +657,15 @@ export function RelayProvider({ children }: { children: ReactNode }) {
               setSessionToken(null);
               setConnectionStep('enter_key');
             } else {
+              // The PC is off or out of reach but this phone is paired: open the app in offline
+              // mode (it keeps retrying and syncs when the PC is back) instead of asking to pair again.
               setDevice((prev) => ({
                 ...prev,
                 isOnline: false,
                 backendServerStatus: 'stopped',
                 tunnelStatus: 'idle',
               }));
+              setConnectionStep('connected');
             }
           }
         }
@@ -1001,6 +1057,8 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     let cancelled = false;
     let failures = 0;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    // Opened while the PC was offline, or lost it since: load folders and sessions again once it's back.
+    let needsSync = !deviceOnlineRef.current;
     const HEARTBEAT_MS = 5000;
 
     const endSession = (message: string) => {
@@ -1026,6 +1084,10 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         }
         if (cancelled) return;
         failures = 0;
+        if (needsSync) {
+          needsSync = false;
+          void syncConnectedHostState();
+        }
         const ping = Math.max(1, Date.now() - started);
         setDevice((prev) =>
           prev.isOnline && prev.tunnelStatus === 'active' && Math.abs((prev.pingMs || 0) - ping) < 20
@@ -1046,6 +1108,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         }
         failures += 1;
         if (failures >= 2) {
+          needsSync = true;
           setDevice((prev) => (prev.isOnline ? { ...prev, isOnline: false, tunnelStatus: 'idle', pingMs: 0 } : prev));
         }
       }
@@ -1827,7 +1890,8 @@ export function RelayProvider({ children }: { children: ReactNode }) {
           .createSession({
             title,
             type,
-            workingDir: activeProject.path || undefined,
+            // Shells open in the folder the Explorer shows; AI agents work from the workspace root.
+            workingDir: (SHELL_SESSION_TYPES.has(type) ? currentFolder : '') || activeProject.path || undefined,
           })
           .then((created) => {
             setSessions((prev) => {
@@ -1867,7 +1931,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       setSessions((prev) => [...prev, newSession]);
       setActiveSessionId(newId);
     },
-    [activeProject.path, activeSessionId],
+    [activeProject.path, activeSessionId, currentFolder],
   );
 
   // Close session
@@ -2214,6 +2278,72 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     setIntentQueue((prev) => prev.filter((i) => i.id !== id));
   }, []);
 
+  // Keep the Explorer and the active shell in the same folder, both ways:
+  //  - `cd` in the terminal moves the Explorer there (opening that folder if it's outside the workspace);
+  //  - opening a folder or workspace in the Explorer moves the shell there (quietly, no echoed cd).
+  // AI sessions keep the folder they were started in.
+  const linkedShell = SHELL_SESSION_TYPES.has(activeSession.type) ? activeSession : null;
+  const prevLinkRef = useRef<{ sessionId: string; termDir: string; folder: string } | null>(null);
+  useEffect(() => {
+    const termDir = linkedShell?.workingDir || '';
+    const prev = prevLinkRef.current;
+    const nextSnapshot = {
+      sessionId: linkedShell?.id || '',
+      termDir: normalizeHostPath(termDir),
+      folder: normalizeHostPath(currentFolder),
+    };
+    prevLinkRef.current = nextSnapshot;
+    if (!linkedShell || !activeProject.path || !device.isOnline) return;
+    if (nextSnapshot.termDir === nextSnapshot.folder) return;
+
+    const sessionSwitched = !prev || prev.sessionId !== nextSnapshot.sessionId;
+    const termMoved = sessionSwitched || prev.termDir !== nextSnapshot.termDir;
+    // A shell that hasn't reported a folder yet simply takes the Explorer's.
+    const folderMoved = !termDir || (!sessionSwitched && prev.folder !== nextSnapshot.folder);
+
+    if (folderMoved) {
+      if (linkedShell.isRunning) return;
+      const adapter = getBackendAdapter();
+      const sessionId = linkedShell.id;
+      const apply = (dir: string) =>
+        setSessions((list) => list.map((s) => (s.id === sessionId ? { ...s, workingDir: dir } : s)));
+      if (adapter.isMock) {
+        apply(currentFolder);
+        return;
+      }
+      apiRequest<{ workingDir: string }>(`/api/v1/pty/sessions/${encodeURIComponent(sessionId)}/cwd`, {
+        method: 'POST',
+        body: { workingDir: currentFolder },
+        retries: 0,
+        timeoutMs: 8000,
+      })
+        .then((res) => apply(res.workingDir || currentFolder))
+        .catch(() => {});
+      return;
+    }
+
+    if (termMoved) {
+      // Prefer the most specific folder already open as a workspace (so `cd ..` and back into a
+      // project returns to that project, with its Git state); otherwise open the new folder.
+      const best = projects
+        .filter((p) => p.path && relativeHostPath(p.path, termDir) !== null)
+        .sort((a, b) => normalizeHostPath(b.path).length - normalizeHostPath(a.path).length)[0];
+      if (best && best.id === activeProject.id) {
+        setExplorerLocation({ projectPath: activeProject.path, subDir: relativeHostPath(activeProject.path, termDir) || '' });
+      } else if (best) {
+        const rel = relativeHostPath(best.path, termDir) || '';
+        // Set the sub folder first so the switch lands on the terminal's folder in one step.
+        setExplorerLocation({ projectPath: best.path, subDir: rel });
+        selectWorkspacePath(best.path)
+          .then((proj) => setExplorerLocation({ projectPath: proj.path, subDir: rel }))
+          .catch(() => {});
+      } else {
+        selectWorkspacePath(termDir).catch(() => {});
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [linkedShell?.id, linkedShell?.workingDir, currentFolder, activeProject.path, device.isOnline, projects]);
+
   return (
     <RelayContext.Provider
       value={{
@@ -2264,6 +2394,9 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         loadFileContent,
         refreshFiles,
         deleteProjectFile,
+        explorerSubDir,
+        setExplorerSubDir,
+        currentFolder,
         gitStatus,
         refreshGitStatus,
         sessions,

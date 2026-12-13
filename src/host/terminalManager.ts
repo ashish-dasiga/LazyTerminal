@@ -16,6 +16,7 @@ import {
   resolveAuthorizedWorkingDir,
 } from './config';
 import { validateCommandSafety } from './commandGuard';
+import { findWindowsPython } from '../services/previewService';
 import {
   executeAiProviderTurn,
   inspectProviderAuth,
@@ -1039,6 +1040,30 @@ export class TerminalSessionManager {
       }
     }
 
+    // 3c. On Windows, `python` without Python installed runs the Microsoft Store placeholder, which
+    // pops up the Store on the PC. Use the py launcher if that's what is installed, else explain.
+    let commandToRun = req.command;
+    if (process.platform === 'win32' && !isAiProviderSessionType(state.session.type)) {
+      const m = req.command.trim().match(/^(python3?)(\.exe)?(?=\s|$)/i);
+      if (m) {
+        const { pythonExe, py } = findWindowsPython();
+        if (!pythonExe && py) {
+          commandToRun = `py -3${req.command.trim().slice(m[0].length)}`;
+        } else if (!pythonExe && !py) {
+          const msg =
+            'Python is not installed on this PC, so Windows would open the Microsoft Store instead. Install Python for free from https://www.python.org/downloads/ (tick "Add python.exe to PATH"), then try again.';
+          this.pushToSessionBuffer(state, 'input', req.command.trim());
+          this.pushToSessionBuffer(state, 'system', msg);
+          return {
+            commandId,
+            exitCode: 127,
+            workingDir: state.session.workingDir,
+            lines: [{ type: 'system', content: msg }],
+          };
+        }
+      }
+    }
+
     // 4. Reject concurrent execution on the same session while busy
     if (state.pending) {
       const busyMsg =
@@ -1057,6 +1082,8 @@ export class TerminalSessionManager {
       ...state.session.history.filter((h) => h !== trimmedCmd),
     ].slice(0, 100);
     this.pushToSessionBuffer(state, 'input', trimmedCmd);
+    // What the shell actually runs (may differ from what was typed, see 3c).
+    const shellCmd = commandToRun.trim();
 
     // 5. Dedicated AI CLI session execution (Claude Code, Gemini CLI, Codex CLI, Antigravity)
     if (isAiProviderSessionType(state.session.type)) {
@@ -1199,7 +1226,7 @@ export class TerminalSessionManager {
         const payload =
           [
             ...(envCommands ? [envCommands] : []),
-            trimmedCmd,
+            shellCmd,
             `echo __LT_DONE_${commandId}__:%ERRORLEVEL%:%CD%`,
           ].join('\r\n') + '\r\n';
         child.stdin.write(payload);
@@ -1210,7 +1237,7 @@ export class TerminalSessionManager {
         const payload =
           [
             ...(envCommands ? [envCommands] : []),
-            trimmedCmd,
+            shellCmd,
             `__lt_ec=$?; printf "__LT_DONE_${commandId}__:%d:%s\\n" "$__lt_ec" "$(pwd -W 2>/dev/null || pwd)"`,
           ].join('\n') + '\n';
         child.stdin.write(payload);
@@ -1221,7 +1248,7 @@ export class TerminalSessionManager {
         const envSetup = envEntries
           .map(([k, v]) => `$env:${k} = '${String(v).replace(/'/g, "''")}'`)
           .join('\n');
-        const fullScript = envSetup ? `${envSetup}\n${trimmedCmd}` : trimmedCmd;
+        const fullScript = envSetup ? `${envSetup}\n${shellCmd}` : shellCmd;
         const b64 = Buffer.from(fullScript, 'utf8').toString('base64');
 
         const singleLinePayload =
@@ -1236,6 +1263,45 @@ export class TerminalSessionManager {
         child.stdin.write(singleLinePayload);
       }
     });
+  }
+
+  /**
+   * Move a session to another folder without printing a command, so the Explorer and the
+   * terminal stay on the same folder. A shell that is already running gets a quiet cd; a shell
+   * that hasn't started yet just starts there.
+   */
+  public setWorkingDir(
+    sessionId: string,
+    workingDir: string,
+  ): { ok: true; workingDir: string } | { ok: false; status: number; error: string } {
+    const dirCheck = resolveAuthorizedWorkingDir(workingDir, this.config);
+    if (!dirCheck.ok) return { ok: false, status: 403, error: dirCheck.error };
+    const target = dirCheck.resolvedPath;
+    if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
+      return { ok: false, status: 404, error: `Folder "${target}" was not found on the PC.` };
+    }
+    const state = this.ensureManagedSession(sessionId, target);
+    if (state.session.workingDir.toLowerCase() === target.toLowerCase()) {
+      return { ok: true, workingDir: state.session.workingDir };
+    }
+    if (state.pending) {
+      return { ok: false, status: 409, error: 'A command is still running in this terminal.' };
+    }
+    if (isAiProviderSessionType(state.session.type)) {
+      // An AI conversation belongs to one folder: the next prompt starts a new one here.
+      state.providerSessionId = undefined;
+    } else if (state.proc && !state.proc.killed && state.proc.exitCode === null) {
+      const kind = this.shellKind(state.session.type);
+      if (kind === 'cmd') {
+        state.proc.stdin.write(`cd /d "${target.replace(/"/g, '')}"\r\n`);
+      } else if (kind === 'bash') {
+        state.proc.stdin.write(`cd '${target.replace(/\\/g, '/').replace(/'/g, "'\\''")}'\n`);
+      } else {
+        state.proc.stdin.write(`Set-Location -LiteralPath '${target.replace(/'/g, "''")}'\n`);
+      }
+    }
+    state.session.workingDir = target;
+    return { ok: true, workingDir: target };
   }
 
   public sendSignal(req: SendSignalRequest): void {

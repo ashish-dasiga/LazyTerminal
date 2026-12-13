@@ -127,6 +127,9 @@ test.describe.serial('GitHub sign-in, clone and create from the phone', () => {
       LAZY_TERMINAL_DATA_DIR: path.join(tmp, 'data'),
       LAZY_TERMINAL_GITHUB_API: `http://127.0.0.1:${(api.address() as AddressInfo).port}`,
       LAZY_TERMINAL_GITHUB_GIT_HOST: `file://${remotes}/`,
+      // GitHub CLI device login stand-in: prints a one-time code, then stores DELETE_TOKEN.
+      LAZY_TERMINAL_GH_PATH: path.resolve(process.cwd(), 'e2e', 'fixtures', 'fake-gh.cjs'),
+      FAKE_GH_TOKEN: DELETE_TOKEN,
     });
 
     host = await startHostCompanionServer(
@@ -158,7 +161,7 @@ test.describe.serial('GitHub sign-in, clone and create from the phone', () => {
     await phone.getByRole('button', { name: 'Connect to PC' }).click();
     await expect(phone.getByTestId('terminal-prompt-line')).toBeVisible({ timeout: 15_000 });
 
-    await phone.getByRole('button', { name: 'Git' }).click();
+    await phone.locator('nav button[title="Git"]').click();
     const panel = phone.getByTestId('github-panel');
     // No token pasted: the panel connects with the sign-in that is already on the PC.
     await expect(panel.getByTestId('github-login')).toHaveText('@octo', { timeout: 20_000 });
@@ -173,6 +176,7 @@ test.describe.serial('GitHub sign-in, clone and create from the phone', () => {
     if (shots) await phone.screenshot({ path: path.join(shots, 'github-clone.png'), fullPage: true });
 
     // One button: create on GitHub and clone to the PC.
+    await panel.getByTestId('github-new-repo').click();
     await panel.getByTestId('github-repo-name').fill('phone-app');
     await expect(panel.getByTestId('github-clone-new')).toBeChecked();
     await panel.getByTestId('github-create').click();
@@ -190,7 +194,7 @@ test.describe.serial('GitHub sign-in, clone and create from the phone', () => {
     await panel.getByTestId('github-disconnect').click();
     await expect(panel.getByTestId('github-signin-pc')).toBeVisible();
     await phone.reload();
-    await phone.getByRole('button', { name: 'Git' }).click();
+    await phone.locator('nav button[title="Git"]').click();
     await expect(phone.getByTestId('github-signin-pc')).toBeVisible({ timeout: 15_000 });
     if (shots) await phone.screenshot({ path: path.join(shots, 'github-signed-out.png'), fullPage: true });
     await phone.getByTestId('github-signin-pc').click();
@@ -207,15 +211,16 @@ test.describe.serial('GitHub sign-in, clone and create from the phone', () => {
     await expect(phone.getByTestId('terminal-prompt-line')).toBeVisible({ timeout: 15_000 });
 
     // Create on GitHub and clone to the PC, then open it.
-    await phone.getByRole('button', { name: 'Git' }).click();
+    await phone.locator('nav button[title="Git"]').click();
     const panel = phone.getByTestId('github-panel');
     await expect(panel.getByTestId('github-login')).toHaveText('@octo', { timeout: 20_000 });
+    await panel.getByTestId('github-new-repo').click();
     await panel.getByTestId('github-repo-name').fill('delete-me');
     await panel.getByTestId('github-create').click();
     const clone = path.join(workspace, 'GitHub', 'delete-me');
     await expect(panel.getByTestId('github-created')).toContainText(clone, { timeout: 30_000 });
     await panel.getByTestId('github-open-created').click();
-    await expect(phone.locator('button[title^="Workspace:"]')).toHaveAttribute('title', /Workspace: delete-me/);
+    await expect(phone.getByTestId('workspace-switcher')).toContainText('delete-me');
 
     // Make a change in the editor, commit and push it from the Git tab.
     await phone.locator('nav button[title="Explorer"]').click();
@@ -273,10 +278,16 @@ test.describe.serial('GitHub sign-in, clone and create from the phone', () => {
     expect(fs.existsSync(bare)).toBe(true);
     if (shots) await phone.screenshot({ path: path.join(shots, 'github-delete-needs-permission.png') });
 
-    // With a token that has delete_repo, the same tap deletes it on GitHub.
-    await dialog.getByTestId('github-delete-token-input').fill(DELETE_TOKEN);
-    await dialog.getByTestId('github-delete-token-use').click();
-    await expect(dialog.getByTestId('github-delete-scope-help')).toHaveCount(0);
+    // "Allow deleting": the PC runs GitHub's device login and the phone shows the one-time code
+    // to enter at github.com/login/device. Once entered, the new sign-in can delete.
+    await dialog.getByTestId('github-code-login-start').click();
+    await expect(dialog.getByTestId('github-device-code')).toContainText('AB12-CD34', { timeout: 20_000 });
+    if (shots) await phone.screenshot({ path: path.join(shots, 'github-delete-code.png') });
+    const loginArgs = JSON.parse(fs.readFileSync(path.join(tmp, 'gh', 'login-args.json'), 'utf8'));
+    expect(loginArgs.join(' ')).toContain('--scopes delete_repo');
+    fs.writeFileSync(path.join(tmp, 'gh', 'approved'), 'yes');
+    await expect(dialog.getByTestId('github-delete-scope-help')).toHaveCount(0, { timeout: 20_000 });
+    await expect(panel.getByTestId('github-signin-note')).toContainText('Deleting repositories is allowed');
     await confirmBtn.click();
     await expect(panel.getByTestId('github-deleted')).toContainText('Deleted octo/delete-me', { timeout: 15_000 });
     expect(deleteCalls).toEqual(['delete-me with delete_repo, repo']);

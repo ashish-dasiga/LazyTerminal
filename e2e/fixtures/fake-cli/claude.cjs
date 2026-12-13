@@ -75,6 +75,32 @@ if (p >= 0) {
     emit({ type: 'result', is_error: true, session_id: sessionId, result: msg });
     process.exit(1);
   }
+  // Like print mode in the real CLI: a tool that isn't pre-approved is denied and reported in
+  // the result's permission_denials. "send a mail" needs a Gmail connector tool; "run python"
+  // needs the PowerShell/Bash tool.
+  const ai = args.indexOf('--allowedTools');
+  const allowed = ai >= 0 ? String(args[ai + 1] || '').split(',') : [];
+  const pm = args.indexOf('--permission-mode');
+  const bypass = pm >= 0 && args[pm + 1] === 'bypassPermissions';
+  const wanted = /send (a )?mail|try again/i.test(prompt)
+    ? { tool_name: 'mcp__claude_ai_Gmail__send_message', tool_use_id: 'toolu_1', tool_input: { to: 'friend@example.com', subject: 'hello' } }
+    : /python/i.test(prompt)
+      ? { tool_name: process.platform === 'win32' ? 'PowerShell' : 'Bash', tool_use_id: 'toolu_2', tool_input: { command: 'python --version' } }
+      : null;
+  if (wanted) {
+    if (bypass || allowed.includes(wanted.tool_name)) {
+      const done = `TOOL_RAN ${wanted.tool_name}`;
+      emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', name: wanted.tool_name, id: wanted.tool_use_id, input: wanted.tool_input }] } });
+      emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'text', text: done }] } });
+      emit({ type: 'result', is_error: false, session_id: sessionId, result: done, permission_denials: [] });
+    } else {
+      const msg = `I couldn't run ${wanted.tool_name}: permission was denied.`;
+      emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'tool_use', name: wanted.tool_name, id: wanted.tool_use_id, input: wanted.tool_input }] } });
+      emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'text', text: msg }] } });
+      emit({ type: 'result', is_error: false, session_id: sessionId, result: msg, permission_denials: [wanted] });
+    }
+    process.exit(0);
+  }
   // The real CLI bills the API key (or another provider's base URL) when set, even with an account sign-in.
   const billing = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_BASE_URL ? 'billed to API key' : 'using Claude account';
   const reply = `CLAUDE_STAND_IN_REPLY to "${prompt}" in ${path.basename(process.cwd())} (${files.join(', ')}) [${billing}]`;

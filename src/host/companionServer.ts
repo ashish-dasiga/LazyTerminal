@@ -1,4 +1,5 @@
 import express from 'express';
+import { previewProxy } from './previewProxy';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
@@ -30,6 +31,8 @@ export async function startHostCompanionServer(
      * served to this PC's own window (loopback) only; other devices get no phone web app.
      */
     pcOnly?: boolean;
+    /** Keep paired phones across restarts of the PC app (the real app; tests leave it off). */
+    rememberPhones?: boolean;
   }
 ): Promise<RunningHostServer> {
   const companion = createHostCompanion(customConfig, options);
@@ -130,6 +133,7 @@ export async function startHostCompanionServer(
         // The dashboard, QR code and connection URL must show the port actually bound
         // (port 0 / an override can differ from the configured one).
         companion.config.hostPort = boundPort;
+        previewProxy.configure(companion.config.hostBind);
 
         // Pick the address on the real Wi-Fi/Ethernet adapter for the QR code; re-check now and
         // then because laptops change networks.
@@ -158,6 +162,7 @@ export async function startHostCompanionServer(
           close: () =>
             new Promise<void>((resClose) => {
               companion.shutdown();
+              previewProxy.closeAll();
               server.close(() => resClose());
               // Drop lingering SSE/keep-alive sockets so shutdown never hangs on connected clients
               server.closeAllConnections?.();
@@ -185,7 +190,7 @@ const isDirectRun =
   );
 
 if (isDirectRun) {
-  startHostCompanionServer().catch((err) => {
+  startHostCompanionServer(undefined, { rememberPhones: process.env.LAZY_TERMINAL_REMEMBER_PHONES !== '0' }).catch((err) => {
     console.error('Failed to start Windows PC Companion:', err);
     process.exit(1);
   });

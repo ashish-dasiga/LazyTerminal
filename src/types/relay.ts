@@ -124,6 +124,14 @@ export interface DevServer {
   status: 'active' | 'restarting' | 'idle';
   tunnelLatencyMs: number;
   route: string;
+  /** Port of the PC app's preview proxy for this server (the phone opens host:previewPort). */
+  previewPort?: number;
+  /** Found already running on the PC (not started from the Preview tab). */
+  detected?: boolean;
+  /** Command that started it, when started from the Preview tab. */
+  command?: string;
+  /** Last lines the server printed (start-up errors show up here). */
+  logs?: string[];
 }
 
 export interface DeviceInfo {
