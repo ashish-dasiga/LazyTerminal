@@ -17,6 +17,7 @@ import {
 } from './config';
 import { validateCommandSafety } from './commandGuard';
 import { findWindowsPython } from '../services/previewService';
+import { completePathLine, CompletionResult } from './pathCompletion';
 import {
   executeAiProviderTurn,
   inspectProviderAuth,
@@ -1302,6 +1303,19 @@ export class TerminalSessionManager {
     }
     state.session.workingDir = target;
     return { ok: true, workingDir: target };
+  }
+
+  /** Tab completion: completes the last word of `line` as a path in the session's folder. */
+  public completeLine(sessionId: string, line: string): CompletionResult {
+    const state = this.sessions.get(sessionId);
+    const workingDir = state?.session.workingDir;
+    if (!workingDir) return { lines: [], matches: [] };
+    const result = completePathLine(line, workingDir);
+    // Only offer names from folders the phone is allowed to reach.
+    if (!result.searchDir || !resolveAuthorizedWorkingDir(result.searchDir, this.config).ok) {
+      return { lines: [], matches: [] };
+    }
+    return { lines: result.lines, matches: result.matches };
   }
 
   public sendSignal(req: SendSignalRequest): void {

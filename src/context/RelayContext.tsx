@@ -329,6 +329,8 @@ interface RelayContextType {
   closeSession: (id: string) => void;
   executeCommand: (cmd: string) => Promise<void>;
   sendSignal: (signal: 'SIGINT' | 'SIGTERM' | 'CLEAR') => void;
+  /** Tab completion: full input lines to cycle through for the active shell. */
+  completeLine: (line: string) => Promise<string[]>;
   history: string[];
 
   // Tools & Preview
@@ -1845,6 +1847,23 @@ export function RelayProvider({ children }: { children: ReactNode }) {
   const dismissCliIntercept = () => setInterceptedCli(null);
 
   // Send signals
+  const completeLine = useCallback(
+    async (line: string): Promise<string[]> => {
+      const adapter = getBackendAdapter();
+      if (adapter.isMock || !device.isOnline) return [];
+      try {
+        const res = await apiRequest<{ lines: string[] }>(
+          `/api/v1/pty/sessions/${encodeURIComponent(activeSessionId)}/complete`,
+          { method: 'POST', body: { line }, retries: 0, timeoutMs: 5000 },
+        );
+        return Array.isArray(res.lines) ? res.lines : [];
+      } catch {
+        return [];
+      }
+    },
+    [activeSessionId, device.isOnline],
+  );
+
   const sendSignal = useCallback(
     (signal: 'SIGINT' | 'SIGTERM' | 'CLEAR') => {
       const adapter = getBackendAdapter();
@@ -2407,6 +2426,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         closeSession,
         executeCommand,
         sendSignal,
+        completeLine,
         history,
         cliTools,
         refreshCliTools,

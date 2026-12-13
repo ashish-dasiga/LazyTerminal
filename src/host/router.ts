@@ -1,4 +1,5 @@
 import path from 'path';
+import fs from 'fs';
 import express, { Request, Response, NextFunction, Router } from 'express';
 import os from 'os';
 import { HostConfig, loadHostConfig } from './config';
@@ -514,6 +515,47 @@ export function createHostCompanion(
   router.post('/pty/execute', requireSessionAuth, handleExecuteCommand);
 
   // Claude Code tool approvals from the phone (see aiPermissions.ts).
+  /**
+   * Attachments for AI sessions: the phone uploads a photo or file (raw body), and the PC keeps it in
+   * <session folder>/.lazyterminal/attachments so the agent can read it. The folder ignores itself in git.
+   */
+  router.post(
+    '/ai/attachments',
+    requireSessionAuth,
+    express.raw({ type: () => true, limit: '50mb' }),
+    (req: Request, res: Response) => {
+      const sessionId = String(req.query.sessionId || '');
+      const session = terminal.getSession(sessionId);
+      const rawName = String(req.query.name || 'attachment');
+      const safeName =
+        path.basename(rawName).replace(/[^\w.\- ()]+/g, '_').replace(/^\.+/, '').slice(0, 120) || 'attachment';
+      if (!session?.workingDir) {
+        res.status(404).json({ error: { code: 'SESSION_NOT_FOUND', message: 'Open an AI session first.', retryable: false } });
+        return;
+      }
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length === 0) {
+        res.status(400).json({ error: { code: 'EMPTY_FILE', message: 'The file was empty.', retryable: false } });
+        return;
+      }
+      try {
+        const baseDir = path.join(session.workingDir, '.lazyterminal');
+        const dir = path.join(baseDir, 'attachments');
+        fs.mkdirSync(dir, { recursive: true });
+        const ignore = path.join(baseDir, '.gitignore');
+        if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
+        const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+        const target = path.join(dir, `${stamp}-${safeName}`);
+        fs.writeFileSync(target, body);
+        res.status(201).json({ path: target, name: safeName, size: body.length });
+      } catch (err) {
+        res.status(500).json({
+          error: { code: 'SAVE_FAILED', message: `Could not save the file on the PC: ${(err as Error).message}`, retryable: true },
+        });
+      }
+    },
+  );
+
   router.get('/ai/permissions', requireSessionAuth, (_req: Request, res: Response) => {
     res.status(200).json({ ...readAiPermissionSettings(), defaultAllowedTools: DEFAULT_CLAUDE_ALLOWED_TOOLS });
   });
@@ -549,6 +591,15 @@ export function createHostCompanion(
       return;
     }
     res.status(200).json({ sessionId: req.params.id, workingDir: result.workingDir });
+  });
+
+  router.post('/pty/sessions/:id/complete', requireSessionAuth, (req: Request, res: Response) => {
+    const line = String(req.body?.line ?? '');
+    if (line.length > 4000) {
+      res.status(400).json({ error: { code: 'LINE_TOO_LONG', message: 'Line is too long.', retryable: false } });
+      return;
+    }
+    res.status(200).json(terminal.completeLine(String(req.params.id), line));
   });
 
   router.post(

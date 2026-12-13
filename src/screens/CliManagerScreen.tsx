@@ -3,6 +3,7 @@ import { describeAgentStatus } from '../utils/agentStatus';
 import { useRelay } from '../context/RelayContext';
 import { AiCliTool } from '../types/relay';
 import { AiSignInPanel } from '../components/AiSignInPanel';
+import { AiPermissionsPanel } from '../components/AiPermissionsPanel';
 import {
   Sparkles,
   Cpu,
@@ -117,11 +118,11 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
           <div className="flex items-center gap-2">
             <Sparkles className="w-4 h-4 text-zinc-400" />
             <h2 className="text-sm font-semibold text-zinc-100 tracking-tight">
-              AI CLI Manager & Catalog
+              AI tools
             </h2>
           </div>
           <p className="text-xs text-zinc-400">
-            Supervise, authorize, and steer AI coding agents executing natively on your Windows PC.
+            Install, sign in, and choose what agents may do on your PC.
           </p>
         </div>
 
@@ -136,18 +137,19 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
         </button>
       </div>
 
-      {/* Security Callout */}
-      <div className="p-3 bg-[#16181e] border border-[#252831] rounded-lg flex items-start gap-3">
-        <div className="p-2 bg-[#1c1f26] border border-[#2b303b] text-zinc-300 rounded-md shrink-0 mt-0.5">
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
+      {/* What agents may do without asking (merged from the old AI permissions page) */}
+      <details className="rounded-lg bg-[#16181e] border border-[#252831] group" data-testid="ai-permissions-section">
+        <summary className="p-3 flex items-center gap-3 cursor-pointer select-none list-none">
+          <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-xs font-semibold text-zinc-200">Permissions</span>
+            <span className="block text-[11px] text-zinc-500">What agents may do without asking. Nothing installs without your OK.</span>
+          </span>
+        </summary>
+        <div className="border-t border-[#252831]">
+          <AiPermissionsPanel />
         </div>
-        <div className="space-y-0.5 text-xs">
-          <div className="font-semibold text-zinc-200">Security & Authorization Protocol</div>
-          <p className="text-zinc-400 text-[11px] leading-relaxed">
-            Nothing is installed on your PC until you review the exact command and confirm it here.
-          </p>
-        </div>
-      </div>
+      </details>
 
       {/* Agents Catalog List */}
       <div className="space-y-2.5">

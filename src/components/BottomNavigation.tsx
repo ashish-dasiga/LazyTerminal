@@ -4,7 +4,7 @@ import {
   Terminal as TerminalIcon, 
   Folder, 
   GitBranch, 
-  Globe, 
+  Play, 
   MoreHorizontal
 } from 'lucide-react';
 import { MobileNavSection } from '../types/relay';
@@ -34,8 +34,8 @@ export function BottomNavigation() {
     },
     {
       id: 'preview',
-      label: 'Preview',
-      icon: <Globe className="w-4 h-4" />,
+      label: 'Run',
+      icon: <Play className="w-4 h-4" />,
     },
     {
       id: 'more',
@@ -49,7 +49,10 @@ export function BottomNavigation() {
     <nav className="bg-[#13151a] border-t border-white/[0.06] px-2 pt-1 pb-[max(0.25rem,env(safe-area-inset-bottom))] z-30 shrink-0 select-none">
       <div className="grid grid-cols-5 items-center max-w-md mx-auto">
         {tabs.map((tab) => {
-          const isActive = mobileNav === tab.id;
+          const isActive =
+            mobileNav === tab.id ||
+            (tab.id === 'preview' && mobileNav === 'run') ||
+            (tab.id === 'more' && mobileNav === 'settings');
 
           return (
             <button

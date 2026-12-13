@@ -122,8 +122,8 @@ test.describe.serial('Lazy Terminal — Core Regression E2E Suite', () => {
     await page.locator('nav button[title="Git"]').click();
     await expect(page.getByText('Not a Git Repository').first()).toBeVisible();
 
-    await page.locator('nav button[title="Preview"]').click();
-    await expect(page.getByText(/Preview/i).first()).toBeVisible();
+    await page.locator('nav button[title="Run"]').click();
+    await expect(page.getByText(/Web app/i).first()).toBeVisible();
 
     await page.locator('nav button[title="More"]').click();
     await expect(page.getByText('AI CLI Tools')).toBeVisible();

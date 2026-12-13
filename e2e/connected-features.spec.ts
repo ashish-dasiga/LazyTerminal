@@ -176,8 +176,30 @@ http.createServer((req, res) => {
     await expect(prompt).toContainText(/web-app\s*[>$]/);
   });
 
+  test('Tab completes paths in the terminal and cycles through matches', async () => {
+    await phone.locator('nav button[title="Terminal"]').click();
+    const input = terminalInput();
+    // cd only offers folders.
+    await input.fill('cd s');
+    await input.press('Tab');
+    await expect(input).toHaveValue(/^cd src[\\/]$/);
+    // Other commands get folders first, then files; Tab again cycles.
+    await input.fill('cat s');
+    await phone.getByTestId('terminal-tab').click();
+    await expect(input).toHaveValue(/^cat src[\\/]$/);
+    await expect(phone.getByTestId('terminal-tab-hint')).toHaveText('1 of 2');
+    await phone.getByTestId('terminal-tab').click();
+    await expect(input).toHaveValue('cat server.cjs');
+    await expect(phone.getByTestId('terminal-tab-hint')).toHaveText('2 of 2');
+    // Completing inside a folder.
+    await input.fill('ls src/components/B');
+    await input.press('Tab');
+    await expect(input).toHaveValue('ls src/components/Button.tsx');
+    await input.fill('');
+  });
+
   test('Preview opens a localhost-only web app on the phone, through the PC app', async () => {
-    await phone.locator('nav button[title="Preview"]').click();
+    await phone.locator('nav button[title="Run"]').click();
     await phone.getByTestId('preview-command').fill('node server.cjs');
     await phone.getByTestId('preview-port').fill('5199');
     await phone.getByTestId('preview-start').click();
@@ -231,6 +253,41 @@ http.createServer((req, res) => {
         : '{"claudeAllowedTools":[]}',
     );
     expect(saved.claudeAllowedTools).toEqual([]);
+  });
+
+  test('AI sessions can attach a photo from the phone and a folder from the PC', async () => {
+    const input = phone.locator('input[placeholder*="Message"]');
+    await phone.getByTestId('ai-attach-btn').click();
+    await expect(phone.getByTestId('ai-attach-menu')).toBeVisible();
+    // A photo from the phone is copied to the PC, next to the project.
+    const png = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      'base64',
+    );
+    const chooser = phone.waitForEvent('filechooser');
+    await phone.getByTestId('ai-attach-photo').click();
+    await (await chooser).setFiles({ name: 'screen.png', mimeType: 'image/png', buffer: png });
+    await expect(phone.getByTestId('ai-attachments')).toContainText('screen.png');
+    const attachDir = path.join(project, '.lazyterminal', 'attachments');
+    await expect.poll(() => (fs.existsSync(attachDir) ? fs.readdirSync(attachDir).join(',') : '')).toMatch(/screen\.png/);
+    expect(fs.readFileSync(path.join(project, '.lazyterminal', '.gitignore'), 'utf8').trim()).toBe('*');
+
+    // A folder that is already on the PC.
+    await phone.getByTestId('ai-attach-btn').click();
+    await phone.getByTestId('ai-attach-pc').click();
+    await phone.getByTestId('ai-attach-entry-src').click();
+    await phone.getByTestId('ai-attach-this-folder').click();
+    await expect(phone.getByTestId('ai-attachments')).toContainText('src');
+    await shot('16-ai-attachments');
+
+    await input.fill('what is in these');
+    await input.press('Enter');
+    // The agent gets the PC paths of both attachments with the message.
+    await expect(phone.getByText(/CLAUDE_STAND_IN_REPLY to "what is in these/).last()).toBeVisible({ timeout: 30_000 });
+    await expect(phone.getByText(/Attached \(on this PC/).last()).toBeVisible();
+    await expect(phone.getByText(/attachments.\d+-screen\.png \(image\)/).last()).toBeVisible();
+    await expect(phone.getByText(/web-app.src \(folder\)/).last()).toBeVisible();
+    await expect(phone.getByTestId('ai-attachments')).toHaveCount(0);
   });
 
   test('PC goes offline: the phone says so, queues commands, and reconnects by itself', async () => {

@@ -15,13 +15,15 @@ import {
   Loader2,
   Square,
   ExternalLink,
+  ListChecks,
 } from 'lucide-react';
+import { ProjectTasks } from './RunDebugScreen';
 import { getAppConfig } from '../services/config';
 import { DevServer, ProjectFile } from '../types/relay';
 import { getBackendAdapter } from '../services';
 import { DesktopAppStreamInfo } from '../services/contracts';
 
-type PreviewCategory = 'web' | 'python' | 'desktop';
+type PreviewCategory = 'tasks' | 'web' | 'python' | 'desktop';
 
 function collectPythonFiles(files: ProjectFile[]): string[] {
   const results: string[] = [];
@@ -36,10 +38,10 @@ function collectPythonFiles(files: ProjectFile[]): string[] {
   return results;
 }
 
-export function PreviewScreen() {
+export function PreviewScreen({ initialCategory = 'web' }: { initialCategory?: PreviewCategory } = {}) {
   const { devServers, refreshDevServers, activeProject, device, currentFolder } = useRelay();
 
-  const [activeCategory, setActiveCategory] = useState<PreviewCategory>('web');
+  const [activeCategory, setActiveCategory] = useState<PreviewCategory>(initialCategory);
   const [selectedServerId, setSelectedServerId] = useState<string>('');
   const [viewportMode, setViewportMode] = useState<'mobile' | 'tablet' | 'desktop'>('mobile');
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -209,6 +211,7 @@ export function PreviewScreen() {
       {/* Web / Python / Desktop */}
       <div className="flex items-center p-1 bg-white/[0.04] rounded-xl text-xs font-medium w-full">
         {([
+          ['tasks', 'Tasks', <ListChecks key="t" className="w-3.5 h-3.5 shrink-0" />],
           ['web', 'Web app', <Globe key="g" className="w-3.5 h-3.5 shrink-0" />],
           ['python', 'Python', <FileCode key="p" className="w-3.5 h-3.5 shrink-0" />],
           ['desktop', 'Desktop', <Monitor key="d" className="w-3.5 h-3.5 shrink-0" />],
@@ -217,15 +220,18 @@ export function PreviewScreen() {
             key={id}
             type="button"
             onClick={() => setActiveCategory(id)}
-            className={`flex-1 py-2 px-2 rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
+            data-testid={`run-tab-${id}`}
+            className={`flex-1 min-w-0 py-2 px-1.5 rounded-lg transition-colors cursor-pointer flex items-center justify-center gap-1.5 ${
               activeCategory === id ? 'bg-[#262a35] text-white shadow-sm' : 'text-zinc-400 hover:text-white'
             }`}
           >
             {icon}
-            <span>{label}</span>
+            <span className="truncate">{label}</span>
           </button>
         ))}
       </div>
+
+      {activeCategory === 'tasks' && <ProjectTasks />}
 
       {/* CATEGORY 1: WEB APP PREVIEW */}
       {activeCategory === 'web' && (
