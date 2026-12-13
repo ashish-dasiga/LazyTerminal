@@ -2352,8 +2352,9 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    if (folderMoved && termDir && !termMoved && Date.now() < followUntilRef.current) {
-      // A late result of an earlier follow: keep following the terminal instead.
+    // The terminal wins when both moved at once (a typed cd beats a workspace switch that was
+    // still settling), and while a follow is settling its folder changes are not the user's.
+    if (termDir && (termMoved || (folderMoved && Date.now() < followUntilRef.current))) {
       followTerminal();
       return;
     }
@@ -2379,7 +2380,6 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    if (termMoved) followTerminal();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedShell?.id, linkedShell?.workingDir, currentFolder, activeProject.path, device.isOnline, projects]);
 

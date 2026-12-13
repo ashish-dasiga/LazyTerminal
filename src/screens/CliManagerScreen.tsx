@@ -18,6 +18,7 @@ import {
   RotateCw,
   X,
 } from 'lucide-react';
+import { SetupSteps } from '../components/SetupSteps';
 
 /** What each AI tool costs (checked Dec 2026). Free tools are listed first. */
 const TOOL_PRICING: Record<string, { free: boolean; note: string; link?: { label: string; url: string } }> = {
@@ -136,6 +137,17 @@ export function CliManagerScreen({ onSwitchToTerminal }: CliManagerScreenProps) 
           <span>Refresh</span>
         </button>
       </div>
+
+      <SetupSteps
+        testId="setup-ai"
+        title="Using an AI agent for the first time"
+        steps={[
+          <>Already use Claude Code, Codex or Antigravity on the PC? It shows <span className="text-emerald-300">SIGNED IN ON PC</span>: just tap Launch.</>,
+          <>Not installed? Tap <span className="text-zinc-200">Install on PC</span> and confirm. Free choices: Antigravity (Google account) and Gemini (free AI Studio key).</>,
+          <>Not signed in? Open the tool&apos;s sign-in box below and follow it once; the sign-in stays on your PC.</>,
+          <>While it works, the agent may ask to use a tool: tap <span className="text-zinc-200">Allow once</span> or <span className="text-zinc-200">Always allow</span> on the card.</>,
+        ]}
+      />
 
       {/* What agents may do without asking (merged from the old AI permissions page) */}
       <details className="rounded-lg bg-[#16181e] border border-[#252831] group" data-testid="ai-permissions-section">

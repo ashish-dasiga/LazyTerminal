@@ -77,6 +77,12 @@ function PermissionCard({ request, lineId }: { request: PermissionRequest; lineI
       ) : state === 'denied' ? (
         <p className="mt-2 text-xs text-zinc-500">Not allowed.</p>
       ) : (
+        <>
+        <p className="mt-2 text-[11px] leading-relaxed text-zinc-400" data-testid="ai-permission-help">
+          Agents ask before using a tool that isn&apos;t allowed yet. <span className="text-zinc-300">Allow once</span> is for
+          this request only; <span className="text-zinc-300">Always allow</span> stops it asking for this tool (change it
+          later in More, AI CLI Tools, Permissions).
+        </p>
         <div className="mt-2.5 flex flex-wrap gap-2">
           <button
             type="button"
@@ -108,6 +114,7 @@ function PermissionCard({ request, lineId }: { request: PermissionRequest; lineI
             Don't allow
           </button>
         </div>
+        </>
       )}
       {error && <p className="mt-2 text-[11px] text-rose-300">{error}</p>}
     </div>

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AlertTriangle, ChevronDown, Download, ExternalLink, FolderOpen, Github, KeyRound, Loader2, LogIn, LogOut, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { ApiError, apiRequest } from '../services/apiClient';
 import { useRelay } from '../context/RelayContext';
+import { SetupSteps } from './SetupSteps';
 
 interface GithubUser {
   login: string;
@@ -511,6 +512,16 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
             Sign in with GitHub on this PC
           </button>
           <GithubCodeLogin deleteRepos label="Sign in with a GitHub code instead" onDone={onCodeLoginDone} />
+          <SetupSteps
+            testId="setup-github"
+            title="How GitHub sign-in works (once)"
+            steps={[
+              <>Tap <span className="text-zinc-200">Sign in with a GitHub code instead</span>. A code like ABCD-1234 appears.</>,
+              <>Open <span className="text-zinc-200">github.com/login/device</span> on this phone or any device, enter the code and tap Authorize.</>,
+              <>Done. Clone, create, push and delete repos from the Git tab. You won&apos;t be asked again.</>,
+            ]}
+            note="Already signed in to GitHub on the PC (GitHub Desktop, gh or Git)? Use the blue button instead: no code needed. Deleting a repo needs one extra permission; the app asks for it with another code only the first time."
+          />
           {status.error && <p className="text-[11px] text-amber-300">{status.error}</p>}
           <details className="text-[11px] text-zinc-400">
             <summary className="cursor-pointer select-none">Or paste a token instead</summary>

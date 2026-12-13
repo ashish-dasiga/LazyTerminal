@@ -20,6 +20,7 @@ import {
   PairingTarget,
   takePendingPairLink,
 } from '../utils/pairingLink';
+import { SetupSteps } from './SetupSteps';
 
 export function MobileConnectionFlow() {
   const { 
@@ -214,6 +215,19 @@ export function MobileConnectionFlow() {
             <p className="text-xs text-zinc-400 leading-relaxed max-w-xs mx-auto">
               Scan the QR code shown in Lazy Terminal on your PC, or type its address and pairing code.
             </p>
+            <div className="pt-2 max-w-xs mx-auto">
+              <SetupSteps
+                testId="setup-pairing"
+                title="First time? Set up in 3 steps"
+                steps={[
+                  <>Install and open <span className="text-zinc-200">Lazy Terminal on your PC</span> (Windows or Mac) from 
+                    <a href="https://ashish-dasiga.github.io/LazyTerminal/" target="_blank" rel="noreferrer" className="text-blue-400 underline">the download page</a>. It shows a QR code.</>,
+                  <>Keep the phone and the PC on the <span className="text-zinc-200">same Wi-Fi</span>.</>,
+                  <>Tap <span className="text-zinc-200">Scan QR code</span> below and point it at the code on the PC. Or type the address and 6-digit code shown there.</>,
+                ]}
+                note="Only needed once: the phone stays paired, even after the PC restarts. If Windows asks about the firewall, allow Lazy Terminal on private networks."
+              />
+            </div>
           </div>
 
           {/* Error Message Box (if validation or connection fails) */}

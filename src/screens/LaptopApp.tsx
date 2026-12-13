@@ -197,11 +197,19 @@ export function LaptopApp() {
               )}
             </div>
             <ol className="text-xs text-zinc-400 space-y-1 self-stretch list-decimal list-inside">
-              <li>Open Lazy Terminal on your Android phone (same Wi-Fi as this PC).</li>
               <li>
-                Tap <span className="text-zinc-200 font-medium">Scan QR Code</span> and point it at this code.
+                Install Lazy Terminal on your phone from 
+                <a href="https://ashish-dasiga.github.io/LazyTerminal/" target="_blank" rel="noreferrer" className="text-blue-400 underline">the download page</a>.
+              </li>
+              <li>Connect the phone to the same Wi-Fi as this PC, then open the app.</li>
+              <li>
+                Tap <span className="text-zinc-200 font-medium">Scan QR Code</span> and point it at this code. That&apos;s it.
               </li>
             </ol>
+            <p className="text-[11px] text-zinc-500 self-stretch">
+              Only needed once: the phone stays paired. If Windows asks about the firewall, allow Lazy Terminal on private
+              networks so the phone can reach this PC.
+            </p>
             {running && (
               <div className="self-stretch flex items-center justify-between text-[11px] text-zinc-500">
                 <span data-testid="code-expiry">
