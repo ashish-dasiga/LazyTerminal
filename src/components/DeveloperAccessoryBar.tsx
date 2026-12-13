@@ -1,4 +1,5 @@
-import React, { useState, useRef, KeyboardEvent } from 'react';
+import React, { useState, useRef, useEffect, KeyboardEvent } from 'react';
+import { apiRequest } from '../services/apiClient';
 import { useRelay } from '../context/RelayContext';
 import { Send, CornerDownLeft, ArrowUp, ArrowDown, X, Square, Keyboard, Folder, File, Image as ImageIcon } from 'lucide-react';
 import { AiAttachButton, AiAttachment, promptWithAttachments } from './AiAttachments';
@@ -8,6 +9,36 @@ interface DeveloperAccessoryBarProps {
 }
 
 const AI_TYPES = new Set(['claude', 'codex', 'gemini', 'antigravity']);
+
+interface SlashCommand {
+  name: string;
+  description: string;
+  local?: boolean;
+  options?: 'models' | 'efforts';
+}
+interface CommandCatalog {
+  commands: SlashCommand[];
+  models: string[];
+  efforts: string[];
+}
+/** What each AI tool offers in the "/" menu (fetched once per tool from the PC). */
+const catalogCache = new Map<string, CommandCatalog>();
+const FALLBACK_COMMANDS: SlashCommand[] = [
+  { name: 'model', description: 'Pick the model', local: true, options: 'models' },
+  { name: 'effort', description: 'How hard it thinks', local: true, options: 'efforts' },
+  { name: 'new', description: 'Start a new conversation', local: true },
+  { name: 'status', description: 'Model, effort and folder in use', local: true },
+  { name: 'help', description: 'What these commands do', local: true },
+];
+
+/** One row of the dropdown above the message box. */
+interface MenuItem {
+  key: string;
+  label: string;
+  detail?: string;
+  isFolder?: boolean;
+  pick: () => void;
+}
 
 const AI_NAMES: Record<string, string> = {
   claude: 'Claude Code',
@@ -35,6 +66,54 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
 
   const isAi = AI_TYPES.has(activeSession.type);
 
+  // Live path suggestions while typing a shell command (cd ash… -> Ashish Dasiga).
+  const [pathMenu, setPathMenu] = useState<{ line: string; lines: string[]; matches: string[] } | null>(null);
+  const [menuIndex, setMenuIndex] = useState(-1);
+  const [menuClosedFor, setMenuClosedFor] = useState<string | null>(null);
+  const [catalog, setCatalog] = useState<CommandCatalog | null>(null);
+  const completeSeq = useRef(0);
+
+  useEffect(() => {
+    if (isAi || !device.isOnline || !/\S\s/.test(inputVal) || inputVal.length > 2000) {
+      setPathMenu(null);
+      return;
+    }
+    const seq = ++completeSeq.current;
+    const line = inputVal;
+    const timer = window.setTimeout(async () => {
+      const res = await completeLine(line);
+      if (seq !== completeSeq.current) return;
+      setPathMenu({ line, ...res });
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [inputVal, isAi, device.isOnline, completeLine]);
+
+  // The "/" menu: every command this AI tool has, plus its models and effort levels.
+  const wantsCatalog = isAi && inputVal.startsWith('/');
+  useEffect(() => {
+    if (!wantsCatalog) return;
+    const provider = activeSession.type;
+    const cached = catalogCache.get(provider);
+    if (cached) {
+      setCatalog(cached);
+      // Refresh in the background: Claude reports its full list after its first reply.
+    }
+    let cancelled = false;
+    apiRequest<CommandCatalog>(`/api/v1/ai/commands?provider=${encodeURIComponent(provider)}`, { retries: 0, timeoutMs: 20000 })
+      .then((res) => {
+        if (cancelled || !Array.isArray(res.commands)) return;
+        const next = { commands: res.commands, models: res.models || [], efforts: res.efforts || [] };
+        catalogCache.set(provider, next);
+        setCatalog(next);
+      })
+      .catch(() => {
+        if (!cancelled && !cached) setCatalog(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [wantsCatalog, activeSession.type]);
+
   const suggestions =
     activeSession.type === 'build'
       ? ['npm run dev', 'npm run build', 'npm test']
@@ -54,7 +133,68 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
     tabRef.current = null;
     setTabHint('');
     setHistoryIndex(-1);
+    setPathMenu(null);
+    setMenuIndex(-1);
   };
+
+  const sendNow = (text: string) => {
+    executeCommand(text);
+    setInputVal('');
+    setMenuIndex(-1);
+    inputRef.current?.focus();
+  };
+
+  const fillInput = (text: string) => {
+    setInputVal(text);
+    setMenuIndex(-1);
+    tabRef.current = null;
+    setTabHint('');
+    inputRef.current?.focus();
+  };
+
+  const buildMenu = (): { items: MenuItem[]; title: string; testId: string } | null => {
+    if (menuClosedFor === inputVal) return null;
+    if (isAi) {
+      if (!inputVal.startsWith('/')) return null;
+      const commands = catalog?.commands?.length ? catalog.commands : FALLBACK_COMMANDS;
+      const option = /^\/(model|effort|thinking|reasoning)\s+(\S*)$/i.exec(inputVal);
+      if (option) {
+        const isModel = option[1].toLowerCase() === 'model';
+        const all = (isModel ? catalog?.models : catalog?.efforts) || [];
+        const typed = option[2].toLowerCase();
+        const items: MenuItem[] = all
+          .filter((v) => v.toLowerCase().includes(typed))
+          .map((v) => ({ key: v, label: v, pick: () => sendNow(`/${isModel ? 'model' : 'effort'} ${v}`) }));
+        if (option[2] && !all.some((v) => v.toLowerCase() === typed)) {
+          items.push({ key: '__typed', label: option[2], detail: 'Use this name', pick: () => sendNow(`/${isModel ? 'model' : 'effort'} ${option[2]}`) });
+        }
+        return { items, title: isModel ? 'Models' : 'Effort', testId: 'ai-option-menu' };
+      }
+      if (!/^\/\S*$/.test(inputVal)) return null;
+      const typed = inputVal.slice(1).toLowerCase();
+      const ranked = commands
+        .filter((c) => c.name.toLowerCase().includes(typed))
+        .sort((a, b) => Number(!b.name.toLowerCase().startsWith(typed)) - Number(!a.name.toLowerCase().startsWith(typed)));
+      const items: MenuItem[] = ranked.map((c) => ({
+        key: c.name,
+        label: `/${c.name}`,
+        detail: c.description,
+        pick: () => (c.options ? fillInput(`/${c.name} `) : sendNow(`/${c.name}`)),
+      }));
+      return { items, title: `${AI_NAMES[activeSession.type] || 'Agent'} commands`, testId: 'ai-slash-menu' };
+    }
+    if (!pathMenu || pathMenu.line !== inputVal || pathMenu.lines.length === 0) return null;
+    // Nothing more to offer once the line already is the only match (a file was picked).
+    if (pathMenu.lines.length === 1 && pathMenu.lines[0] === inputVal) return null;
+    const items: MenuItem[] = pathMenu.lines.map((line, i) => {
+      const name = pathMenu.matches[i] || line;
+      const isFolder = /[\\/]$/.test(name);
+      return { key: line, label: isFolder ? name.slice(0, -1) : name, isFolder, pick: () => fillInput(line) };
+    });
+    return { items, title: 'Matching files and folders', testId: 'terminal-path-menu' };
+  };
+  const menu = buildMenu();
+  const menuOpen = Boolean(menu && menu.items.length > 0);
 
   /** Tab: complete the last word as a path; pressing Tab again cycles through the matches. */
   const handleTab = async (backwards = false) => {
@@ -70,7 +210,7 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
       return;
     }
     const typed = inputVal;
-    const lines = await completeLine(typed);
+    const { lines } = await completeLine(typed);
     if (lines.length === 0) {
       tabRef.current = null;
       setTabHint('No matches');
@@ -83,6 +223,26 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (menuOpen && menu) {
+      const n = menu.items.length;
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        setMenuIndex((i) => (e.key === 'ArrowDown' ? (i + 1) % n : (i <= 0 ? n - 1 : i - 1)));
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setMenuClosedFor(inputVal);
+        return;
+      }
+      // Enter takes the highlighted row; in the "/" menu the first row counts as highlighted.
+      const pickIndex = menuIndex >= 0 ? menuIndex : isAi ? 0 : -1;
+      if ((e.key === 'Enter' && pickIndex >= 0) || (e.key === 'Tab' && isAi)) {
+        e.preventDefault();
+        menu.items[Math.max(0, pickIndex)].pick();
+        return;
+      }
+    }
     if (e.key === 'Tab' && !isAi) {
       e.preventDefault();
       void handleTab(e.shiftKey);
@@ -171,29 +331,6 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
         </div>
       )}
 
-      {isAi && /^\/\S*$/.test(inputVal) && (
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" data-testid="ai-slash-suggestions">
-          {(activeSession.type === 'claude' || activeSession.type === 'codex' || activeSession.type === 'antigravity'
-            ? ['/model', '/effort', '/new', '/status', '/help']
-            : ['/model', '/new', '/status', '/help']
-          )
-            .filter((c) => c.startsWith(inputVal.toLowerCase()))
-            .map((c) => (
-              <button
-                key={c}
-                type="button"
-                onClick={() => {
-                  setInputVal(c === '/new' || c === '/status' || c === '/help' ? c : `${c} `);
-                  inputRef.current?.focus();
-                }}
-                className={`${key} text-blue-200 whitespace-nowrap`}
-              >
-                {c}
-              </button>
-            ))}
-        </div>
-      )}
-
       {isAi && attachments.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" data-testid="ai-attachments">
           {attachments.map((a) => {
@@ -221,6 +358,35 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
       )}
 
       <div className="relative flex items-center gap-2">
+        {menuOpen && menu && (
+          <div
+            data-testid={menu.testId}
+            className="absolute bottom-full left-0 right-0 mb-2 max-h-64 overflow-y-auto rounded-xl border border-white/[0.08] bg-[#1a1d24] shadow-2xl shadow-black/60 py-1 z-30"
+            onMouseDown={(e) => e.preventDefault()}
+          >
+            <div className="px-3 pt-1 pb-1.5 text-[10px] uppercase tracking-wider text-zinc-500">{menu.title}</div>
+            {menu.items.map((item, i) => (
+              <button
+                key={item.key}
+                type="button"
+                data-testid="menu-option"
+                onClick={item.pick}
+                className={`w-full flex items-center gap-2.5 px-3 py-2 text-left cursor-pointer transition-colors ${
+                  i === menuIndex ? 'bg-blue-500/15' : 'hover:bg-white/[0.05] active:bg-white/[0.08]'
+                }`}
+              >
+                {!isAi &&
+                  (item.isFolder ? (
+                    <Folder className="w-3.5 h-3.5 text-blue-300 shrink-0" />
+                  ) : (
+                    <File className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                  ))}
+                <span className={`font-mono text-xs truncate ${isAi ? 'text-blue-200' : 'text-zinc-100'}`}>{item.label}</span>
+                {item.detail && <span className="text-[11px] text-zinc-500 truncate ml-auto pl-2">{item.detail}</span>}
+              </button>
+            ))}
+          </div>
+        )}
         {isAi && (
           <AiAttachButton
             sessionId={activeSession.id}
@@ -252,6 +418,7 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
             value={inputVal}
             onChange={(e) => {
               setInputVal(e.target.value);
+              setMenuIndex(-1);
               tabRef.current = null;
               setTabHint('');
             }}

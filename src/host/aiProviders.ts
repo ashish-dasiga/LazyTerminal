@@ -1,5 +1,5 @@
 import { spawn, spawnSync, ChildProcess } from 'child_process';
-import { settingsArgs, type AiSessionSettings } from './aiConversations';
+import { rememberSlashCommands, settingsArgs, type AiSessionSettings } from './aiConversations';
 import {
   claudePermissionArgs,
   PERMISSION_REQUEST_MARKER,
@@ -744,6 +744,10 @@ async function runClaudePromptTurn(
 
       try {
         const evt = JSON.parse(trimmed);
+        // Claude lists the slash commands this session can run (built-ins and the project's own).
+        if (evt.type === 'system' && evt.subtype === 'init' && Array.isArray(evt.slash_commands)) {
+          rememberSlashCommands('claude', evt.slash_commands);
+        }
         if (typeof evt.session_id === 'string' && evt.session_id) {
           candidateSessionId = evt.session_id;
         }

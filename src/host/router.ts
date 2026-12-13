@@ -1,6 +1,6 @@
 import path from 'path';
 import fs from 'fs';
-import { deleteConversation, getConversation, listConversations } from './aiConversations';
+import { PROVIDER_SETTINGS, deleteConversation, getConversation, listConversations, listModels, listSlashCommands } from './aiConversations';
 import express, { Request, Response, NextFunction, Router } from 'express';
 import os from 'os';
 import { HostConfig, loadHostConfig } from './config';
@@ -590,6 +590,19 @@ export function createHostCompanion(
       return;
     }
     res.status(200).json(result);
+  });
+
+  // Everything the phone's "/" dropdown shows for one AI tool: commands, models and effort levels.
+  router.get('/ai/commands', requireSessionAuth, async (req: Request, res: Response) => {
+    const provider = String(req.query.provider || '');
+    if (!Object.prototype.hasOwnProperty.call(PROVIDER_SETTINGS, provider)) {
+      res.status(404).json({ error: { code: 'UNKNOWN_PROVIDER', message: `Unknown AI tool "${provider}".`, retryable: false } });
+      return;
+    }
+    const id = provider as keyof typeof PROVIDER_SETTINGS;
+    const exe = id === 'antigravity' ? findExecutableOnPath(['agy.exe', 'agy.cmd', 'agy']) : null;
+    const models = await listModels(id, exe).catch(() => PROVIDER_SETTINGS[id].models);
+    res.status(200).json({ provider: id, commands: listSlashCommands(id), models, efforts: PROVIDER_SETTINGS[id].efforts });
   });
 
   router.get('/ai/permissions', requireSessionAuth, (_req: Request, res: Response) => {

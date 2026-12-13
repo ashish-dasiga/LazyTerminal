@@ -40,4 +40,15 @@ describe('AI chat history and slash commands', () => {
     assert.ok(conv.deleteConversation(id));
     assert.equal(conv.listConversations().length, 0);
   });
+
+  test('the "/" menu lists our commands plus the ones the CLI reports, safely', async () => {
+    const before = conv.listSlashCommands('claude').map((c) => c.name);
+    assert.ok(before.includes('model') && before.includes('context') && before.includes('compact'));
+    conv.rememberSlashCommands('claude', ['/context', 'my-cmd', 'bad name; rm -rf', 'model']);
+    const after = conv.listSlashCommands('claude');
+    assert.deepEqual(after.filter((c) => !c.local).map((c) => c.name), ['context', 'my-cmd']);
+    assert.equal(after.find((c) => c.name === 'model')?.options, 'models');
+    assert.ok(!conv.listSlashCommands('gemini').some((c) => c.name === 'effort'));
+    assert.deepEqual(await conv.listModels('claude'), conv.PROVIDER_SETTINGS.claude.models);
+  });
 });

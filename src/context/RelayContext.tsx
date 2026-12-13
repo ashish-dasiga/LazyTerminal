@@ -330,7 +330,8 @@ interface RelayContextType {
   executeCommand: (cmd: string) => Promise<void>;
   sendSignal: (signal: 'SIGINT' | 'SIGTERM' | 'CLEAR') => void;
   /** Tab completion: full input lines to cycle through for the active shell. */
-  completeLine: (line: string) => Promise<string[]>;
+  /** Path completion for the shell line: full lines to use, and the matching names to show. */
+  completeLine: (line: string) => Promise<{ lines: string[]; matches: string[] }>;
   /** Opens a past AI conversation (chat history) in a session of its CLI and continues it. */
   continueConversation: (conv: { id: string; provider: string; title: string }) => Promise<void>;
   history: string[];
@@ -1851,17 +1852,20 @@ export function RelayProvider({ children }: { children: ReactNode }) {
 
   // Send signals
   const completeLine = useCallback(
-    async (line: string): Promise<string[]> => {
+    async (line: string): Promise<{ lines: string[]; matches: string[] }> => {
+      const none = { lines: [], matches: [] };
       const adapter = getBackendAdapter();
-      if (adapter.isMock || !device.isOnline) return [];
+      if (adapter.isMock || !device.isOnline) return none;
       try {
-        const res = await apiRequest<{ lines: string[] }>(
+        const res = await apiRequest<{ lines: string[]; matches?: string[] }>(
           `/api/v1/pty/sessions/${encodeURIComponent(activeSessionId)}/complete`,
           { method: 'POST', body: { line }, retries: 0, timeoutMs: 5000 },
         );
-        return Array.isArray(res.lines) ? res.lines : [];
+        const lines = Array.isArray(res.lines) ? res.lines : [];
+        const matches = Array.isArray(res.matches) && res.matches.length === lines.length ? res.matches : lines;
+        return { lines, matches };
       } catch {
-        return [];
+        return none;
       }
     },
     [activeSessionId, device.isOnline],
