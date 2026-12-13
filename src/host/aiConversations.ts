@@ -368,7 +368,7 @@ export async function listModels(provider: SupportedAiProviderId, executablePath
   const cached = modelCache[provider];
   if (cached && Date.now() - cached.at < 10 * 60_000) return cached.models;
   const { spawn } = await import('child_process');
-  const out = await new Promise<string>((resolve) => {
+  const runOnce = () => new Promise<string>((resolve) => {
     let text = '';
     try {
       const isScript = /\.(cmd|bat)$/i.test(executablePath);
@@ -388,11 +388,16 @@ export async function listModels(provider: SupportedAiProviderId, executablePath
       resolve('');
     }
   });
+  // agy sometimes answers "timed out waiting for available models" the first time: try twice.
+  const looksLikeError = (text: string) => !text.trim() || /^\s*error\b/i.test(text);
+  let out = await runOnce();
+  if (looksLikeError(out)) out = await runOnce();
+  if (looksLikeError(out)) out = '';
   const models = out
     .split(/\r?\n/)
     .map((l) => l.trim().replace(/^[-*•]\s*/, '').split(/\s+/)[0] || '')
-    .filter((m) => /^[A-Za-z0-9][A-Za-z0-9._:/@-]{1,79}$/.test(m) && !/^(model|name|id|available)/i.test(m));
+    .filter((m) => /^[A-Za-z0-9][A-Za-z0-9._:/@-]{1,79}$/.test(m) && !/^(model|name|id|available|error|warning)/i.test(m));
   const unique = Array.from(new Set(models)).slice(0, 50);
-  modelCache[provider] = { at: Date.now(), models: unique };
-  return unique;
+  if (unique.length) modelCache[provider] = { at: Date.now(), models: unique };
+  return unique.length ? unique : cached?.models || [];
 }

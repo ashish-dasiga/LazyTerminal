@@ -105,13 +105,12 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
   useEffect(() => {
     if (!wantsCatalog) return;
     const provider = activeSession.type;
+    // Show what we know at once (or the basic list); refresh in the background, since Claude
+    // reports its full list after its first reply and agy can take a while to list models.
     const cached = catalogCache.get(provider);
-    if (cached) {
-      setCatalog(cached);
-      // Refresh in the background: Claude reports its full list after its first reply.
-    }
+    setCatalog(cached || null);
     let cancelled = false;
-    apiRequest<CommandCatalog>(`/api/v1/ai/commands?provider=${encodeURIComponent(provider)}`, { retries: 0, timeoutMs: 20000 })
+    apiRequest<CommandCatalog>(`/api/v1/ai/commands?provider=${encodeURIComponent(provider)}`, { retries: 0, timeoutMs: 45000 })
       .then((res) => {
         if (cancelled || !Array.isArray(res.commands)) return;
         const next = { commands: res.commands, models: res.models || [], efforts: res.efforts || [] };
@@ -182,6 +181,7 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
         if (option[2] && !all.some((v) => v.toLowerCase() === typed)) {
           items.push({ key: '__typed', label: option[2], detail: 'Use this name', pick: () => sendNow(`/${isModel ? 'model' : 'effort'} ${option[2]}`) });
         }
+        if (!catalog && items.length === 0) items.push({ key: '__loading', label: 'Loading the list from the PC…', pick: () => undefined });
         return { items, title: isModel ? 'Models' : 'Effort', testId: 'ai-option-menu' };
       }
       if (!/^\/\S*$/.test(inputVal)) return null;

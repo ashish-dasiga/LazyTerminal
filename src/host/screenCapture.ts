@@ -1,4 +1,5 @@
 import { spawn } from 'child_process';
+import { createRequire } from 'module';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -53,23 +54,32 @@ function newId(): string {
   return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}-${p(d.getMilliseconds(), 3)}`;
 }
 
-// All monitors, at real pixel size (DPI-aware), saved as a JPEG. The output path comes in through
-// an environment variable, so nothing is pasted into the script text.
-const WINDOWS_SCRIPT = `
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-Add-Type -TypeDefinition 'using System; using System.Runtime.InteropServices; public static class LtDpi { [DllImport("user32.dll")] public static extern bool SetProcessDPIAware(); }'
-[LtDpi]::SetProcessDPIAware() | Out-Null
-$b = [System.Windows.Forms.SystemInformation]::VirtualScreen
-$bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
-$g = [System.Drawing.Graphics]::FromImage($bmp)
-$g.CopyFromScreen($b.Left, $b.Top, 0, 0, $bmp.Size)
-$codec = [System.Drawing.Imaging.ImageCodecInfo]::GetImageEncoders() | Where-Object { $_.MimeType -eq 'image/jpeg' }
-$ep = New-Object System.Drawing.Imaging.EncoderParameters 1
-$ep.Param[0] = New-Object System.Drawing.Imaging.EncoderParameter([System.Drawing.Imaging.Encoder]::Quality, [long]80)
-$bmp.Save($env:LT_SHOT_OUT, $codec, $ep)
-$g.Dispose(); $bmp.Dispose()
-`;
+/**
+ * Inside the installed app (Electron) the screen is captured by Electron itself, like any screen
+ * sharing app does. A PowerShell screen-grab script is not used: antivirus software (Windows
+ * Defender's script scanning) rightly treats such scripts as suspicious and blocks them.
+ */
+async function captureWithElectron(out: string): Promise<boolean> {
+  if (!process.versions.electron) return false;
+  // Electron answers require('electron') from any path; createRequire works in both bundle and dev builds.
+  const electron = createRequire(path.join(process.cwd(), 'noop.js'))('electron') as typeof import('electron');
+  const { desktopCapturer, screen } = electron;
+  if (!desktopCapturer || !screen) return false;
+  const primary = screen.getPrimaryDisplay();
+  const width = Math.round(primary.size.width * (primary.scaleFactor || 1));
+  const height = Math.round(primary.size.height * (primary.scaleFactor || 1));
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width, height } });
+  const source = sources.find((s) => s.display_id === String(primary.id)) || sources[0];
+  if (!source || source.thumbnail.isEmpty()) {
+    throw new Error(
+      process.platform === 'darwin'
+        ? 'Could not capture the screen. On the Mac, allow Lazy Terminal in System Settings > Privacy & Security > Screen Recording.'
+        : 'Could not capture the screen.',
+    );
+  }
+  fs.writeFileSync(out, source.thumbnail.toJPEG(80), { mode: 0o600 });
+  return true;
+}
 
 function run(command: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs = 20_000): Promise<{ code: number; stderr: string }> {
   return new Promise((resolve) => {
@@ -101,14 +111,9 @@ async function captureTo(out: string): Promise<void> {
     fs.copyFileSync(fake, out);
     return;
   }
+  if (await captureWithElectron(out)) return;
   if (process.platform === 'win32') {
-    const shell = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    const res = await run(shell, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WINDOWS_SCRIPT], {
-      ...process.env,
-      LT_SHOT_OUT: out,
-    });
-    if (res.code !== 0 || !fs.existsSync(out)) throw new Error(`Could not capture the screen. ${res.stderr.trim().split('\n').pop() || ''}`.trim());
-    return;
+    throw new Error('Screenshots need the installed Lazy Terminal app running on this PC (not the command-line host).');
   }
   if (process.platform === 'darwin') {
     const res = await run('/usr/sbin/screencapture', ['-x', '-t', 'jpg', out], process.env);
