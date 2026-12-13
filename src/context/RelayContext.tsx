@@ -629,7 +629,8 @@ export function RelayProvider({ children }: { children: ReactNode }) {
             }));
           }
         } catch {
-          if (!cancelled && !adapter.isMock) {
+          // A phone isn't the PC, so this fails there (after retries): never let it mark a phone that paired meanwhile offline.
+          if (!cancelled && !adapter.isMock && !getSessionToken()) {
             setDevice((prev) => ({
               ...prev,
               isOnline: false,

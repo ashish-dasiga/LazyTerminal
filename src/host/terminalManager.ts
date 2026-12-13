@@ -282,8 +282,9 @@ function findExecutableOnPathOnly(binaryNames: string[]): string | null {
       ? (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';')
       : [''];
 
-  for (const name of binaryNames) {
-    for (const dir of pathDirs) {
+  // PATH order wins over name order, as on Windows itself: an earlier folder's claude.cmd beats a later claude.exe.
+  for (const dir of pathDirs) {
+    for (const name of binaryNames) {
       const hasKnownExt = pathExts.some((ext) =>
         ext && name.toLowerCase().endsWith(ext.toLowerCase()),
       );
@@ -961,7 +962,28 @@ export class TerminalSessionManager {
     return meta;
   }
 
-  public async executeCommand(
+  private readonly commandChains = new Map<string, { tail: Promise<unknown> }>();
+
+  /** Commands typed quickly run in order: each waits up to 3s for the one before it instead of being refused. */
+  public executeCommand(
+    req: ExecuteCommandRequest,
+  ): Promise<ExecuteCommandResponse & { workingDir?: string }> {
+    let chain = this.commandChains.get(req.sessionId);
+    if (!chain) this.commandChains.set(req.sessionId, (chain = { tail: Promise.resolve() }));
+    const own = chain;
+    const grace = new Promise<void>((r) => setTimeout(r, 3000).unref());
+    // A still-running command (dev server, long prompt) gets the busy message as before.
+    const run = Promise.race([own.tail, grace]).then(() =>
+      // Closed or Ctrl+C'd while waiting: drop it rather than reopen a shell.
+      this.commandChains.get(req.sessionId) === own
+        ? this.executeCommandNow(req)
+        : { commandId: '', exitCode: 130, lines: [{ type: 'system' as const, content: `Skipped: ${req.command.trim()}` }] },
+    );
+    own.tail = run.catch(() => {});
+    return run;
+  }
+
+  private async executeCommandNow(
     req: ExecuteCommandRequest,
   ): Promise<ExecuteCommandResponse & { workingDir?: string }> {
     const commandId = `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1061,13 +1083,17 @@ export class TerminalSessionManager {
     // 3c. On Windows, `python` without Python installed runs the Microsoft Store placeholder, which
     // pops up the Store on the PC. Use the py launcher if that's what is installed, else explain.
     let commandToRun = req.command;
-    if (process.platform === 'win32' && !isAiProviderSessionType(state.session.type)) {
+    if (process.platform === 'win32' && !isAiProviderSessionType(state.session.type) && this.shellKind(state.session.type) !== 'bash') {
       const m = req.command.trim().match(/^(python3?)(\.exe)?(?=\s|$)/i);
       if (m) {
         const { pythonExe, py } = findWindowsPython();
-        if (!pythonExe && py) {
-          commandToRun = `py -3${req.command.trim().slice(m[0].length)}`;
-        } else if (!pythonExe && !py) {
+        const rest = req.command.trim().slice(m[0].length);
+        if (pythonExe) {
+          // Windows Python has no python3.exe, so `python3` is the Store stub: run `python`, which an active venv still wins.
+          if (/^python3/i.test(m[1])) commandToRun = `python${rest}`;
+        } else if (py) {
+          commandToRun = `py -3${rest}`;
+        } else {
           const msg =
             'Python is not installed on this PC, so Windows would open the Microsoft Store instead. Install Python for free from https://www.python.org/downloads/ (tick "Add python.exe to PATH"), then try again.';
           this.pushToSessionBuffer(state, 'input', req.command.trim());
@@ -1423,6 +1449,7 @@ export class TerminalSessionManager {
   public sendSignal(req: SendSignalRequest): void {
     const state = this.sessions.get(req.sessionId);
     if (!state) return;
+    if (req.signal !== 'CLEAR') this.commandChains.delete(req.sessionId);
 
     if (req.signal === 'CLEAR') {
       state.session.buffer = [];
@@ -1477,6 +1504,7 @@ export class TerminalSessionManager {
   }
 
   public closeSession(sessionId: string): void {
+    this.commandChains.delete(sessionId);
     const state = this.sessions.get(sessionId);
     if (!state) return;
 

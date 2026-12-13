@@ -173,7 +173,7 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
 
       {isAi && /^\/\S*$/.test(inputVal) && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" data-testid="ai-slash-suggestions">
-          {(activeSession.type === 'claude' || activeSession.type === 'codex'
+          {(activeSession.type === 'claude' || activeSession.type === 'codex' || activeSession.type === 'antigravity'
             ? ['/model', '/effort', '/new', '/status', '/help']
             : ['/model', '/new', '/status', '/help']
           )

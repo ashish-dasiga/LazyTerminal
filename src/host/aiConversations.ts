@@ -194,9 +194,11 @@ export const PROVIDER_SETTINGS: Record<SupportedAiProviderId, ProviderSettingsSp
   },
   antigravity: {
     name: 'Antigravity',
+    // `agy models` lists what the signed-in account can use.
     models: [],
-    efforts: [],
+    efforts: ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
     modelArgs: (m) => ['--model', m],
+    effortArgs: (e) => ['--effort', e],
   },
 };
 

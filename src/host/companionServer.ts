@@ -1,5 +1,6 @@
 import express from 'express';
 import { previewProxy } from './previewProxy';
+import { localCors } from './originGuard';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
@@ -40,20 +41,8 @@ export async function startHostCompanionServer(
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
-  // Permissive CORS for local/LAN/emulator clients; protected routes still require session auth
-  app.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-    res.setHeader(
-      'Access-Control-Allow-Headers',
-      'Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Session-Token'
-    );
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    if (req.method === 'OPTIONS') {
-      res.status(204).end();
-      return;
-    }
-    next();
-  });
+  // Only the app and pages on this PC may call the API (see originGuard).
+  app.use(localCors);
 
   app.get('/health', (_req, res) => {
     res.status(200).json({

@@ -12,6 +12,7 @@
  */
 import http from 'http';
 import net from 'net';
+import { isTrustedHostHeader } from './originGuard';
 
 const ALLOW_WINDOW_MS = 12 * 60 * 60 * 1000;
 const FIRST_PROXY_PORT = Number(process.env.LAZY_TERMINAL_PREVIEW_PROXY_PORT || 9873);
@@ -85,7 +86,7 @@ class PreviewProxyManager {
     const targetHost = (await probeLocalPort(targetPort)) || '127.0.0.1';
 
     const server = http.createServer((req, res) => {
-      if (!this.isAllowed(req.socket.remoteAddress)) {
+      if (!this.isAllowed(req.socket.remoteAddress) || !isTrustedHostHeader(req.headers.host)) {
         res.writeHead(403, { 'Content-Type': 'text/plain' });
         res.end('Lazy Terminal preview: pair this device with the PC first.');
         return;
@@ -126,7 +127,7 @@ class PreviewProxyManager {
 
     // WebSockets (Vite/Next hot reload): forward the upgrade request and splice the sockets.
     server.on('upgrade', (req, socket, head) => {
-      if (!this.isAllowed(req.socket.remoteAddress)) {
+      if (!this.isAllowed(req.socket.remoteAddress) || !isTrustedHostHeader(req.headers.host)) {
         socket.destroy();
         return;
       }

@@ -38,6 +38,7 @@ import { fsRouter } from '../server/fsRoutes';
 import { gitRouter } from '../server/gitRoutes';
 import { shreyaRouter } from '../server/shreyaRouter';
 import { previewProxy } from './previewProxy';
+import { localCors } from './originGuard';
 import {
   DEFAULT_CLAUDE_ALLOWED_TOOLS,
   grantToolsOnce,
@@ -144,23 +145,8 @@ export function createHostCompanion(
   const router = express.Router();
   router.use(express.json({ limit: '10mb' }));
 
-  // Local CORS support for frontend dev server, LAN browsers, and Capacitor WebView
-  router.use((req: Request, res: Response, next: NextFunction) => {
-    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-    res.setHeader(
-      'Access-Control-Allow-Headers',
-      'Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Session-Token'
-    );
-    res.setHeader(
-      'Access-Control-Allow-Methods',
-      'GET, POST, PUT, DELETE, OPTIONS'
-    );
-    if (req.method === 'OPTIONS') {
-      res.status(204).end();
-      return;
-    }
-    next();
-  });
+  // Only the app and pages on this PC may call the API (see originGuard).
+  router.use(localCors);
 
   const requireSessionAuth = (req: Request, res: Response, next: NextFunction) => {
     if (pairing.getServerStatus() !== 'running') {

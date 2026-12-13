@@ -653,7 +653,7 @@ export function startGithubDeviceLogin(opts: { deleteRepos: boolean }): GithubDe
     let sentEnter = false;
     const onData = (chunk: Buffer) => {
       out += chunk.toString();
-      const code = out.match(/one-time code:\s*([A-Z0-9]{4}-[A-Z0-9]{4})/i)?.[1];
+      const code = out.match(/one-time code[:\s(]*([A-Z0-9]{4}-[A-Z0-9]{4})/i)?.[1];
       const url = out.match(/(https:\/\/[^\s]+\/login\/device)/)?.[1] || `https://${host}/login/device`;
       if (code && current.state.state !== 'code') {
         update({ state: 'code', code, url, message: undefined });
