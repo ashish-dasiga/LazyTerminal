@@ -2312,8 +2312,10 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       termDir: normalizeHostPath(termDir),
       folder: normalizeHostPath(currentFolder),
     };
+    // While offline nothing can be synced: keep the old snapshot so the move is seen once back.
+    if (linkedShell && activeProject.path && !device.isOnline) return;
     prevLinkRef.current = nextSnapshot;
-    if (!linkedShell || !activeProject.path || !device.isOnline) return;
+    if (!linkedShell || !activeProject.path) return;
     if (nextSnapshot.termDir === nextSnapshot.folder) {
       followUntilRef.current = 0;
       return;

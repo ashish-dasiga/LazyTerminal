@@ -88,6 +88,8 @@ interface ManagedSessionState {
   providerSessionId?: string;
   aiCancelled?: boolean;
   readyPromise: Promise<void> | null;
+  /** Folder the shell should move to before its next command (set from the Explorer). */
+  pendingCd?: string;
   initBuffer: string;
   isInitializing: boolean;
   pending: PendingCommandExecution | null;
@@ -645,7 +647,7 @@ export class TerminalSessionManager {
             state.initBuffer = '';
             resolveReady?.();
           }
-        }, 3000)
+        }, 10000)
       : null;
 
     child.stdout.setEncoding('utf8');
@@ -669,7 +671,10 @@ export class TerminalSessionManager {
         }
         return;
       }
-      this.handleProcessOutput(state, chunk, 'output');
+      // A slow shell can print its start-up marker after the fallback timer gave up on it.
+      const cleaned = chunk.includes('__LT_SHELL_READY__') ? chunk.replace(/__LT_SHELL_READY__\r?\n?/g, '') : chunk;
+      if (!cleaned) return;
+      this.handleProcessOutput(state, cleaned, 'output');
     });
 
     child.stderr.on('data', (chunk: string) => {
@@ -1219,6 +1224,8 @@ export class TerminalSessionManager {
         /^[A-Za-z_][A-Za-z0-9_]*$/.test(k),
       );
 
+      const cdTarget = state.pendingCd;
+      state.pendingCd = undefined;
       const kind = this.shellKind(state.session.type);
       if (kind === 'cmd') {
         const envCommands = envEntries
@@ -1226,6 +1233,7 @@ export class TerminalSessionManager {
           .join('\r\n');
         const payload =
           [
+            ...(cdTarget ? [`cd /d "${cdTarget.replace(/"/g, '')}"`] : []),
             ...(envCommands ? [envCommands] : []),
             shellCmd,
             `echo __LT_DONE_${commandId}__:%ERRORLEVEL%:%CD%`,
@@ -1237,6 +1245,7 @@ export class TerminalSessionManager {
           .join('\n');
         const payload =
           [
+            ...(cdTarget ? [`cd '${cdTarget.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`] : []),
             ...(envCommands ? [envCommands] : []),
             shellCmd,
             `__lt_ec=$?; printf "__LT_DONE_${commandId}__:%d:%s\\n" "$__lt_ec" "$(pwd -W 2>/dev/null || pwd)"`,
@@ -1249,7 +1258,8 @@ export class TerminalSessionManager {
         const envSetup = envEntries
           .map(([k, v]) => `$env:${k} = '${String(v).replace(/'/g, "''")}'`)
           .join('\n');
-        const fullScript = envSetup ? `${envSetup}\n${shellCmd}` : shellCmd;
+        const cdLine = cdTarget ? `Set-Location -LiteralPath '${cdTarget.replace(/'/g, "''")}'` : '';
+        const fullScript = [cdLine, envSetup, shellCmd].filter(Boolean).join('\n');
         const b64 = Buffer.from(fullScript, 'utf8').toString('base64');
 
         const singleLinePayload =
@@ -1292,14 +1302,9 @@ export class TerminalSessionManager {
       // An AI conversation belongs to one folder: the next prompt starts a new one here.
       state.providerSessionId = undefined;
     } else if (state.proc && !state.proc.killed && state.proc.exitCode === null) {
-      const kind = this.shellKind(state.session.type);
-      if (kind === 'cmd') {
-        state.proc.stdin.write(`cd /d "${target.replace(/"/g, '')}"\r\n`);
-      } else if (kind === 'bash') {
-        state.proc.stdin.write(`cd '${target.replace(/\\/g, '/').replace(/'/g, "'\\''")}'\n`);
-      } else {
-        state.proc.stdin.write(`Set-Location -LiteralPath '${target.replace(/'/g, "''")}'\n`);
-      }
+      // Not written to the shell now (a raw line could interleave with its start-up or output):
+      // the next command starts with this cd, inside its tracked payload.
+      state.pendingCd = target;
     }
     state.session.workingDir = target;
     return { ok: true, workingDir: target };
