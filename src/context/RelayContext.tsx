@@ -2303,6 +2303,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
   // AI sessions keep the folder they were started in.
   const linkedShell = SHELL_SESSION_TYPES.has(activeSession.type) ? activeSession : null;
   const prevLinkRef = useRef<{ sessionId: string; termDir: string; folder: string } | null>(null);
+  const followUntilRef = useRef(0);
   useEffect(() => {
     const termDir = linkedShell?.workingDir || '';
     const prev = prevLinkRef.current;
@@ -2313,12 +2314,47 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     };
     prevLinkRef.current = nextSnapshot;
     if (!linkedShell || !activeProject.path || !device.isOnline) return;
-    if (nextSnapshot.termDir === nextSnapshot.folder) return;
+    if (nextSnapshot.termDir === nextSnapshot.folder) {
+      followUntilRef.current = 0;
+      return;
+    }
 
     const sessionSwitched = !prev || prev.sessionId !== nextSnapshot.sessionId;
     const termMoved = sessionSwitched || prev.termDir !== nextSnapshot.termDir;
     // A shell that hasn't reported a folder yet simply takes the Explorer's.
     const folderMoved = !termDir || (!sessionSwitched && prev.folder !== nextSnapshot.folder);
+
+    // Make the Explorer follow the terminal. Prefer the most specific folder already open as a
+    // workspace (so `cd ..` and back into a project returns to that project, with its Git state);
+    // otherwise open the new folder.
+    const followTerminal = () => {
+      const best = projects
+        .filter((p) => p.path && relativeHostPath(p.path, termDir) !== null)
+        .sort((a, b) => normalizeHostPath(b.path).length - normalizeHostPath(a.path).length)[0];
+      if (best && best.id === activeProject.id) {
+        setExplorerLocation({ projectPath: activeProject.path, subDir: relativeHostPath(activeProject.path, termDir) || '' });
+        return;
+      }
+      // Switching workspace is async: until it settles, folder changes are ours, not the user's,
+      // and must not send the terminal back (a quick `cd ..` then `cd /` used to bounce).
+      followUntilRef.current = Date.now() + 5000;
+      if (best) {
+        const rel = relativeHostPath(best.path, termDir) || '';
+        // Set the sub folder first so the switch lands on the terminal's folder in one step.
+        setExplorerLocation({ projectPath: best.path, subDir: rel });
+        selectWorkspacePath(best.path)
+          .then((proj) => setExplorerLocation({ projectPath: proj.path, subDir: rel }))
+          .catch(() => {});
+      } else {
+        selectWorkspacePath(termDir).catch(() => {});
+      }
+    };
+
+    if (folderMoved && termDir && !termMoved && Date.now() < followUntilRef.current) {
+      // A late result of an earlier follow: keep following the terminal instead.
+      followTerminal();
+      return;
+    }
 
     if (folderMoved) {
       if (linkedShell.isRunning) return;
@@ -2341,25 +2377,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
       return;
     }
 
-    if (termMoved) {
-      // Prefer the most specific folder already open as a workspace (so `cd ..` and back into a
-      // project returns to that project, with its Git state); otherwise open the new folder.
-      const best = projects
-        .filter((p) => p.path && relativeHostPath(p.path, termDir) !== null)
-        .sort((a, b) => normalizeHostPath(b.path).length - normalizeHostPath(a.path).length)[0];
-      if (best && best.id === activeProject.id) {
-        setExplorerLocation({ projectPath: activeProject.path, subDir: relativeHostPath(activeProject.path, termDir) || '' });
-      } else if (best) {
-        const rel = relativeHostPath(best.path, termDir) || '';
-        // Set the sub folder first so the switch lands on the terminal's folder in one step.
-        setExplorerLocation({ projectPath: best.path, subDir: rel });
-        selectWorkspacePath(best.path)
-          .then((proj) => setExplorerLocation({ projectPath: proj.path, subDir: rel }))
-          .catch(() => {});
-      } else {
-        selectWorkspacePath(termDir).catch(() => {});
-      }
-    }
+    if (termMoved) followTerminal();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [linkedShell?.id, linkedShell?.workingDir, currentFolder, activeProject.path, device.isOnline, projects]);
 
