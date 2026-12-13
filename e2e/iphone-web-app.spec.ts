@@ -60,7 +60,14 @@ test.describe.serial('iPhone web app served by the PC', () => {
     await host?.close();
     if (prevHostIp === undefined) delete process.env.LAZY_TERMINAL_HOST_IP;
     else process.env.LAZY_TERMINAL_HOST_IP = prevHostIp;
-    if (tempRoot) fs.rmSync(tempRoot, { recursive: true, force: true });
+    // Windows may hold the folder for a moment after the PC's shell in it exits.
+    if (tempRoot) {
+      try {
+        fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
+      } catch {
+        /* temp folder; the OS cleans it up */
+      }
+    }
   });
 
   test('installed PC app serves /phone/ as a Home Screen web app; the PC window stays PC-only', async ({ request }) => {
