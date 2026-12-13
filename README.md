@@ -76,6 +76,14 @@
 
 Pairing codes expire after 5 minutes and work once: after a phone pairs, the PC shows a new code and QR code. The PC shows a phone as **Connected** only while the app is open and sending heartbeats (every 5 seconds); it drops to **Disconnected** when the app is closed, loses Wi-Fi (after about 15 seconds), or the PC app restarts.
 
+### iPhone and iPad (no App Store, free)
+A native iOS app would need a paid Apple developer account, so the PC app serves the phone app itself at `http://<pc-ip>:9871/phone/`.
+1. Put the iPhone on the same Wi-Fi as the PC and open the **Camera** app. Point it at the QR code in the Lazy Terminal window and tap the link.
+2. Safari opens Lazy Terminal from the PC and pairs by itself.
+3. Tap **Share > Add to Home Screen** for an icon that opens full screen. The Home Screen app keeps its own storage, so type the 6-digit code from the PC there once.
+
+Safari can't open the camera inside a plain-http page, so the iPhone app points to the Camera app instead of an in-app scanner. The installed PC app still shows its own window only on the PC; other devices get only `/phone/` and the API.
+
 ### AI agents (all optional, all run on the PC with their own sign-in)
 | Agent | What Lazy Terminal runs | Sign-in | Cost |
 |---|---|---|---|

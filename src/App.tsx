@@ -17,6 +17,7 @@ import { ReconciliationModal } from './components/ReconciliationModal';
 import { ProjectSwitchDrawer } from './components/ProjectSwitchDrawer';
 import { isDesktopShell } from './utils/platform';
 import { queuePairLink } from './utils/pairingLink';
+import { AddToHomeScreenHint } from './components/AddToHomeScreenHint';
 
 function AppContent() {
   const { 
@@ -117,6 +118,8 @@ function AppContent() {
             </div>
           ) : (
             <div className="w-full max-w-[430px] md:h-[860px] md:max-h-[96vh] h-[100dvh] bg-[#121419] md:rounded-2xl md:border border-[#272a33] shadow-xl flex flex-col overflow-hidden relative">
+              <AddToHomeScreenHint />
+
               {connectionStep === 'connected' && (
                 <DevicePresenceBar
                   onOpenProjectDrawer={() => setIsWorkspacePickerOpen(true)}

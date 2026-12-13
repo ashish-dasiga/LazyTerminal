@@ -38,6 +38,10 @@ export function MobileConnectionFlow() {
   const [customHostInput, setCustomHostInput] = useState(hostUrl);
 
   const [showScanner, setShowScanner] = useState(false);
+  // In-page camera needs a secure page (https or the Android app); iPhone Safari over Wi-Fi is not.
+  const [canUseCamera] = useState(
+    () => typeof navigator !== 'undefined' && Boolean(navigator.mediaDevices?.getUserMedia)
+  );
   const [qrNote, setQrNote] = useState<string | null>(null);
   const [progressText, setProgressText] = useState<string | null>(null);
   const busyRef = useRef(false);
@@ -251,6 +255,20 @@ export function MobileConnectionFlow() {
 
           {/* QR pairing: the quickest way in */}
           <div className="space-y-3">
+            {!canUseCamera ? (
+              // iPhone Safari (and other browsers on plain http) can't open the camera inside a
+              // web page, but the phone's own Camera app reads the QR code and opens Lazy Terminal.
+              <div
+                data-testid="camera-app-hint"
+                className="w-full rounded-xl px-3.5 py-3 bg-blue-600/10 border border-blue-500/25 text-xs text-blue-100 leading-relaxed flex items-start gap-2.5"
+              >
+                <QrCode className="w-4 h-4 mt-0.5 shrink-0 text-blue-300" />
+                <span>
+                  Point your phone's <b>Camera</b> app at the QR code on your PC and tap the link. It opens Lazy Terminal
+                  and connects.
+                </span>
+              </div>
+            ) : (
             <button
               type="button"
               onClick={() => {
@@ -276,6 +294,7 @@ export function MobileConnectionFlow() {
                 </>
               )}
             </button>
+            )}
             <div className="flex items-center gap-3 text-[10px] uppercase tracking-wider text-zinc-500">
               <span className="flex-1 h-px bg-zinc-700/60" />
               or enter manually

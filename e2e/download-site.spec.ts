@@ -108,3 +108,28 @@ test('Mac visitor: the Mac download comes first with its open-anyway steps', asy
   await page.screenshot({ path: path.join(SHOTS, '12-download-site-mac.png') });
   await context.close();
 });
+
+test('iPhone visitor: the iPhone setup comes first and walks through Add to Home Screen', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 393, height: 852 },
+    isMobile: true,
+    hasTouch: true,
+    userAgent:
+      'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1',
+  });
+  const page = await context.newPage();
+  await page.goto(siteUrl, { waitUntil: 'networkidle' });
+  const card = page.getByTestId('setup-iphone');
+  await expect(card.getByText('For this device')).toBeVisible();
+  // iPhone has nothing to download: still exactly three release downloads on the page.
+  await expect(page.locator('a[href*="/releases/"]')).toHaveCount(3);
+  await card.getByRole('button', { name: 'Set up iPhone' }).click();
+  await expect(page.locator('#iphone')).toBeInViewport();
+  await page.getByTestId('iphone-step-3').click();
+  await expect(page.getByTestId('iphone-step-3')).toHaveAttribute('aria-current', 'step');
+  await expect(page.getByText('Add to Home Screen', { exact: true }).last()).toBeVisible();
+  // The feature demo switches when picked.
+  await page.getByTestId('feature-git').click();
+  await expect(page.getByTestId('feature-git')).toHaveAttribute('aria-selected', 'true');
+  await context.close();
+});
