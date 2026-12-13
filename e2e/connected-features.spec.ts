@@ -290,6 +290,51 @@ http.createServer((req, res) => {
     await expect(phone.getByTestId('ai-attachments')).toHaveCount(0);
   });
 
+  test('Slash commands set the model and effort; past chats can be reopened and continued', async () => {
+    const input = phone.locator('input[placeholder*="Message"]');
+    await input.fill('/');
+    await expect(phone.getByTestId('ai-slash-suggestions')).toContainText('/model');
+    await input.fill('/new');
+    await input.press('Enter');
+    await expect(phone.getByText(/Started a new conversation/).last()).toBeVisible();
+    await input.fill('/model opus');
+    await input.press('Enter');
+    await expect(phone.getByText('Model set to opus. It applies from your next message.').last()).toBeVisible();
+    await input.fill('/effort high');
+    await input.press('Enter');
+    await expect(phone.getByText(/Effort set to high/).last()).toBeVisible();
+    await input.fill('/effort turbo');
+    await input.press('Enter');
+    await expect(phone.getByText(/Unknown effort "turbo"/).last()).toBeVisible();
+    await input.fill('remember the word PINEAPPLE');
+    await input.press('Enter');
+    await expect(phone.getByText(/\{model=opus effort=high resume=none\}/).last()).toBeVisible({ timeout: 30_000 });
+    await input.fill('and again');
+    await input.press('Enter');
+    // The second turn resumes the CLI's own conversation.
+    await expect(phone.getByText(/to "and again".*resume=11111111-2222-3333-4444-555555555555/).last()).toBeVisible({
+      timeout: 30_000,
+    });
+
+    // Start fresh, then reopen the earlier chat from the history list and keep going.
+    await input.fill('/new');
+    await input.press('Enter');
+    await expect(phone.getByText(/Started a new conversation/).last()).toBeVisible();
+    await phone.getByTestId('ai-history-btn').click();
+    const chats = phone.getByTestId('ai-chats');
+    await expect(chats).toContainText('remember the word PINEAPPLE');
+    await shot('17-ai-chats');
+    await chats.getByText('remember the word PINEAPPLE').click();
+    await expect(chats).toHaveCount(0);
+    await expect(phone.getByText(/Continuing "remember the word PINEAPPLE"/)).toBeVisible();
+    await expect(phone.getByText(/to "and again"/).last()).toBeVisible();
+    await input.fill('what was the word');
+    await input.press('Enter');
+    await expect(
+      phone.getByText(/to "what was the word".*model=opus effort=high resume=11111111-2222-3333-4444-555555555555/).last(),
+    ).toBeVisible({ timeout: 30_000 });
+  });
+
   test('PC goes offline: the phone says so, queues commands, and reconnects by itself', async () => {
     await phone.getByTestId('session-switcher-btn').click();
     await phone.getByTestId('session-option-powershell').click();

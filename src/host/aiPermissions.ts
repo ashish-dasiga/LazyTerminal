@@ -70,7 +70,7 @@ export function readAiPermissionSettings(): AiPermissionSettings {
 
 function writeSettings(next: AiPermissionSettings): void {
   fs.mkdirSync(dataDir(), { recursive: true });
-  fs.writeFileSync(settingsFile(), JSON.stringify(next, null, 2), 'utf8');
+  fs.writeFileSync(settingsFile(), JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
 }
 
 export function updateAiPermissionSettings(patch: {

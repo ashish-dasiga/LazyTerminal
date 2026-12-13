@@ -171,6 +171,29 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
         </div>
       )}
 
+      {isAi && /^\/\S*$/.test(inputVal) && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" data-testid="ai-slash-suggestions">
+          {(activeSession.type === 'claude' || activeSession.type === 'codex'
+            ? ['/model', '/effort', '/new', '/status', '/help']
+            : ['/model', '/new', '/status', '/help']
+          )
+            .filter((c) => c.startsWith(inputVal.toLowerCase()))
+            .map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => {
+                  setInputVal(c === '/new' || c === '/status' || c === '/help' ? c : `${c} `);
+                  inputRef.current?.focus();
+                }}
+                className={`${key} text-blue-200 whitespace-nowrap`}
+              >
+                {c}
+              </button>
+            ))}
+        </div>
+      )}
+
       {isAi && attachments.length > 0 && (
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" data-testid="ai-attachments">
           {attachments.map((a) => {

@@ -11,9 +11,11 @@ import {
   Type,
   LogOut,
   Shield,
+  History,
 } from 'lucide-react';
 import { OfflineQueueScreen } from './OfflineQueueScreen';
 import { CliManagerScreen } from './CliManagerScreen';
+import { AiChatsSheet } from '../components/AiChatsSheet';
 
 interface MoreScreenProps {
   onNavigateSubScreen?: (screen: 'cli_manager' | 'queue' | 'pairing') => void;
@@ -32,6 +34,7 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
     disconnectMobile,
   } = useRelay();
 
+  const [chatsOpen, setChatsOpen] = useState(false);
   const [activeSubView, setActiveSubView] = useState<'main' | 'queue_detail' | 'cli_catalog'>('main');
 
   const queuedCount = intentQueue.filter(
@@ -149,6 +152,19 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
           <ChevronRight className="w-4 h-4 text-zinc-600 shrink-0" />
         </button>
 
+        <button onClick={() => setChatsOpen(true)} className={row} data-testid="more-ai-chats">
+          <span className="flex items-center gap-3 min-w-0">
+            <span className={`${iconBox} bg-blue-500/10 text-blue-300`}>
+              <History className="w-4 h-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[13px] font-medium text-zinc-100">AI chats</span>
+              <span className="block text-[11px] text-zinc-500 truncate">Continue a past conversation with any AI tool</span>
+            </span>
+          </span>
+          <ChevronRight className="w-4 h-4 text-zinc-600 shrink-0" />
+        </button>
+
         <button onClick={() => setActiveSubView('queue_detail')} className={row}>
           <span className="flex items-center gap-3 min-w-0">
             <span className={`${iconBox} bg-sky-500/10 text-sky-300`}>
@@ -204,6 +220,8 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
           </button>
         )}
       </div>
+
+      {chatsOpen && <AiChatsSheet onClose={() => setChatsOpen(false)} />}
 
       <div className="px-1 flex items-center gap-2 text-[11px] text-zinc-500">
         <Shield className="w-3.5 h-3.5 text-emerald-400 shrink-0" />

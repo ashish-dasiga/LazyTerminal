@@ -1,4 +1,5 @@
 import { spawn, spawnSync, ChildProcess } from 'child_process';
+import { settingsArgs, type AiSessionSettings } from './aiConversations';
 import {
   claudePermissionArgs,
   PERMISSION_REQUEST_MARKER,
@@ -89,6 +90,8 @@ export interface ExecuteAiProviderTurnOptions {
   rawInput: string;
   workingDir: string;
   providerSessionId?: string;
+  /** Model / effort picked with /model and /effort on the phone. */
+  settings?: AiSessionSettings;
   envOverrides?: Record<string, string>;
   augmentedPath: string;
   timeoutMs: number;
@@ -694,7 +697,9 @@ async function runClaudePromptTurn(
     '--output-format',
     'stream-json',
     '--verbose',
-    ...plan.modelArgs,
+    // A model picked with /model wins over the default this app would otherwise pass.
+    ...(opts.settings?.model ? [] : plan.modelArgs),
+    ...settingsArgs('claude', opts.settings),
     // Print mode cannot show Claude's own approval prompts, so pre-approve shell commands and file
     // edits, and send anything else Claude gets denied to the phone for approval (aiPermissions.ts).
     ...claudePermissionArgs(),
@@ -853,7 +858,7 @@ function runGeminiSingleAttempt(
   modelOverride: string | undefined,
   allow503FastFallback: boolean,
 ): Promise<GeminiAttemptOutcome> {
-  const configuredModel = modelOverride || process.env.GEMINI_MODEL;
+  const configuredModel = modelOverride || opts.settings?.model || process.env.GEMINI_MODEL;
   const cliArgs = [
     '--skip-trust',
     ...(configuredModel ? ['-m', configuredModel] : []),
@@ -1189,7 +1194,7 @@ async function runCodexPromptTurn(
   // workspace-write keeps Codex inside the working folder. Override with LAZY_TERMINAL_CODEX_SANDBOX
   // (read-only | workspace-write | danger-full-access).
   const sandbox = process.env.LAZY_TERMINAL_CODEX_SANDBOX || 'workspace-write';
-  const common = ['exec', '--json', '--skip-git-repo-check', '--sandbox', sandbox];
+  const common = ['exec', '--json', '--skip-git-repo-check', '--sandbox', sandbox, ...settingsArgs('codex', opts.settings)];
   const cliArgs = opts.providerSessionId
     ? [...common, 'resume', '--', opts.providerSessionId, prompt]
     : [...common, '--', prompt];
@@ -1297,7 +1302,7 @@ async function runAntigravityPromptTurn(
       ? ['--continue']
       : [];
   // The prompt goes last: --print takes the next argument as its value.
-  const cliArgs = ['--output-format', 'json', ...resumeArgs, '-p', prompt];
+  const cliArgs = ['--output-format', 'json', ...settingsArgs('antigravity', opts.settings), ...resumeArgs, '-p', prompt];
 
   let conversationId: string | undefined;
   let sawFailure = false;

@@ -103,7 +103,10 @@ if (p >= 0) {
   }
   // The real CLI bills the API key (or another provider's base URL) when set, even with an account sign-in.
   const billing = process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_BASE_URL ? 'billed to API key' : 'using Claude account';
-  const reply = `CLAUDE_STAND_IN_REPLY to "${prompt}" in ${path.basename(process.cwd())} (${files.join(', ')}) [${billing}]`;
+  const ei = args.indexOf('--effort');
+  const ri = args.indexOf('--resume');
+  const runInfo = `{model=${model} effort=${ei >= 0 ? args[ei + 1] : 'default'} resume=${ri >= 0 ? args[ri + 1] : 'none'}}`;
+  const reply = `CLAUDE_STAND_IN_REPLY to "${prompt}" in ${path.basename(process.cwd())} (${files.join(', ')}) [${billing}] ${runInfo}`;
   emit({ type: 'assistant', session_id: sessionId, message: { content: [{ type: 'text', text: reply }] } });
   emit({ type: 'result', is_error: false, session_id: sessionId, result: reply });
   process.exit(0);

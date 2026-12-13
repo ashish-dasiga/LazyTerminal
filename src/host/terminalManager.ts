@@ -19,6 +19,13 @@ import { validateCommandSafety } from './commandGuard';
 import { findWindowsPython } from '../services/previewService';
 import { completePathLine, CompletionResult } from './pathCompletion';
 import {
+  AiSessionSettings,
+  getConversation,
+  handleSlashCommand,
+  newConversationId,
+  recordTurn,
+} from './aiConversations';
+import {
   executeAiProviderTurn,
   inspectProviderAuth,
   SupportedAiProviderId,
@@ -86,6 +93,11 @@ interface ManagedSessionState {
   proc: ChildProcessWithoutNullStreams | null;
   activeAiChild?: ChildProcess | null;
   providerSessionId?: string;
+  /** Chat history id of the AI conversation running in this session (aiConversations.ts). */
+  conversationId?: string;
+  conversationTitle?: string;
+  /** Model / effort picked with /model and /effort. */
+  aiSettings?: AiSessionSettings;
   aiCancelled?: boolean;
   readyPromise: Promise<void> | null;
   /** Folder the shell should move to before its next command (set from the Explorer). */
@@ -1094,6 +1106,30 @@ export class TerminalSessionManager {
     // 5. Dedicated AI CLI session execution (Claude Code, Gemini CLI, Codex CLI, Antigravity)
     if (isAiProviderSessionType(state.session.type)) {
       const providerId = state.session.type;
+      // The CLI's own settings (/model, /effort, /new, /status, /help), handled here because print
+      // mode can't take them. Other /commands go to the CLI unchanged.
+      const slash = trimmedCmd.startsWith('/')
+        ? handleSlashCommand(providerId, trimmedCmd, state.aiSettings || {}, {
+            workingDir: state.session.workingDir,
+            conversationTitle: state.conversationTitle,
+          })
+        : ({ handled: false } as const);
+      if (slash.handled) {
+        if (slash.settings) state.aiSettings = slash.settings;
+        if (slash.newConversation) {
+          state.providerSessionId = undefined;
+          state.conversationId = undefined;
+          state.conversationTitle = undefined;
+        }
+        this.pushToSessionBuffer(state, 'system', slash.message);
+        state.emitter.emit('commandComplete', { commandId, exitCode: 0, workingDir: state.session.workingDir });
+        return {
+          commandId,
+          exitCode: 0,
+          workingDir: state.session.workingDir,
+          lines: [{ type: 'system', content: slash.message }],
+        };
+      }
       const meta = KNOWN_AI_CLIS[providerId];
       const executablePath = findExecutableOnPath(meta.binaryCandidates)!;
       // Agent turns (Codex editing a project, etc.) often take minutes. LAZY_TERMINAL_AI_TIMEOUT_MS overrides.
@@ -1126,6 +1162,7 @@ export class TerminalSessionManager {
           rawInput: trimmedCmd,
           workingDir: state.session.workingDir,
           providerSessionId: state.providerSessionId,
+          settings: state.aiSettings,
           envOverrides: req.envOverrides,
           augmentedPath: buildAugmentedPathEnv(),
           timeoutMs: aiTimeoutMs,
@@ -1149,6 +1186,19 @@ export class TerminalSessionManager {
           state.session.activePid = undefined;
           state.session.isRunning = false;
           state.providerSessionId = turnRes.nextProviderSessionId;
+          if (!state.conversationId) {
+            state.conversationId = newConversationId();
+            state.conversationTitle = trimmedCmd.replace(/\s+/g, ' ').slice(0, 80);
+          }
+          recordTurn({
+            id: state.conversationId,
+            provider: providerId,
+            providerSessionId: turnRes.nextProviderSessionId,
+            prompt: trimmedCmd,
+            workingDir: state.session.workingDir,
+            lines: pending.lines.map((l) => ({ type: l.type, content: l.content })),
+            settings: state.aiSettings,
+          });
 
           state.emitter.emit('commandComplete', {
             commandId,
@@ -1308,6 +1358,53 @@ export class TerminalSessionManager {
     }
     state.session.workingDir = target;
     return { ok: true, workingDir: target };
+  }
+
+  /**
+   * Continue a past AI conversation in this session: the CLI resumes it by its own id, and the
+   * session shows the saved transcript so the chat reads on.
+   */
+  public resumeConversation(
+    sessionId: string,
+    conversationId: string,
+  ):
+    | { ok: true; title: string; workingDir: string; provider: string; buffer: TerminalLine[] }
+    | { ok: false; status: number; error: string } {
+    const conv = getConversation(conversationId);
+    if (!conv) return { ok: false, status: 404, error: 'That conversation was not found on the PC.' };
+    const state = this.sessions.get(sessionId);
+    if (!state) return { ok: false, status: 404, error: 'Session not found.' };
+    if (state.session.type !== conv.provider) {
+      return { ok: false, status: 400, error: `Open a ${conv.provider} session to continue this conversation.` };
+    }
+    if (state.pending) return { ok: false, status: 409, error: 'Wait for the current reply to finish first.' };
+    const dirCheck = resolveAuthorizedWorkingDir(conv.workingDir, this.config);
+    if (dirCheck.ok && fs.existsSync(dirCheck.resolvedPath)) state.session.workingDir = dirCheck.resolvedPath;
+    state.providerSessionId = conv.providerSessionId;
+    state.conversationId = conv.id;
+    state.conversationTitle = conv.title;
+    state.aiSettings = conv.settings ? { ...conv.settings } : undefined;
+    state.session.buffer = [];
+    state.emitter.emit('clear');
+    this.pushToSessionBuffer(state, 'system', `Continuing "${conv.title}"`);
+    for (const line of conv.lines) {
+      const type = (['input', 'output', 'error', 'system'].includes(line.type) ? line.type : 'output') as TerminalLine['type'];
+      this.pushToSessionBuffer(state, type, line.content);
+    }
+    if (!conv.providerSessionId) {
+      this.pushToSessionBuffer(
+        state,
+        'system',
+        'This CLI did not give the conversation an id, so it continues from the transcript above as a new chat.',
+      );
+    }
+    return {
+      ok: true,
+      title: conv.title,
+      workingDir: state.session.workingDir,
+      provider: conv.provider,
+      buffer: state.session.buffer,
+    };
   }
 
   /** Tab completion: completes the last word of `line` as a path in the session's folder. */

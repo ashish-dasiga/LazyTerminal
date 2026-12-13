@@ -19,6 +19,8 @@ import {
   Plus,
 } from 'lucide-react';
 import { TerminalSession } from '../types/relay';
+import { AiChatsSheet } from './AiChatsSheet';
+import { History } from 'lucide-react';
 
 interface SessionHeaderProps {
   showSearch: boolean;
@@ -49,6 +51,7 @@ export function SessionDrawer({
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
+  const [chatsOpen, setChatsOpen] = useState(false);
 
   const getSessionIcon = (type: TerminalSession['type']) => {
     switch (type) {
@@ -267,6 +270,16 @@ export function SessionDrawer({
             }`}
           />
         </button>
+        <button
+          type="button"
+          onClick={() => setChatsOpen(true)}
+          data-testid="ai-history-btn"
+          className="h-8 w-8 rounded-full flex items-center justify-center bg-white/[0.05] hover:bg-white/[0.08] text-zinc-400 hover:text-white cursor-pointer"
+          title="AI chats: continue a past conversation"
+          aria-label="AI chats"
+        >
+          <History className="w-3.5 h-3.5" />
+        </button>
 
         {isMenuOpen && (
           <>
@@ -451,6 +464,12 @@ export function SessionDrawer({
           )}
         </div>
       </div>
+      {chatsOpen && (
+        <AiChatsSheet
+          onClose={() => setChatsOpen(false)}
+          provider={['claude', 'codex', 'gemini', 'antigravity'].includes(activeSession.type) ? activeSession.type : undefined}
+        />
+      )}
     </div>
   );
 }

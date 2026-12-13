@@ -331,6 +331,8 @@ interface RelayContextType {
   sendSignal: (signal: 'SIGINT' | 'SIGTERM' | 'CLEAR') => void;
   /** Tab completion: full input lines to cycle through for the active shell. */
   completeLine: (line: string) => Promise<string[]>;
+  /** Opens a past AI conversation (chat history) in a session of its CLI and continues it. */
+  continueConversation: (conv: { id: string; provider: string; title: string }) => Promise<void>;
   history: string[];
 
   // Tools & Preview
@@ -1864,6 +1866,35 @@ export function RelayProvider({ children }: { children: ReactNode }) {
     [activeSessionId, device.isOnline],
   );
 
+  const continueConversation = useCallback(
+    async (conv: { id: string; provider: string; title: string }) => {
+      const adapter = getBackendAdapter();
+      const type = conv.provider as TerminalSession['type'];
+      let target = sessions.find((s) => s.type === type && !s.isRunning);
+      if (!target) {
+        const names: Record<string, string> = { claude: 'Claude Code', codex: 'Codex', gemini: 'Gemini', antigravity: 'Antigravity' };
+        const created = await adapter.terminal.createSession({
+          title: names[conv.provider] || conv.provider,
+          type,
+          workingDir: activeProject.path || undefined,
+        });
+        setSessions((prev) => [...prev.filter((s) => s.id !== created.id), created]);
+        target = created;
+      }
+      const res = await apiRequest<{ workingDir: string; buffer: TerminalLine[] }>(
+        `/api/v1/pty/sessions/${encodeURIComponent(target.id)}/resume`,
+        { method: 'POST', body: { conversationId: conv.id }, retries: 0, timeoutMs: 10000 },
+      );
+      const id = target.id;
+      setSessions((prev) =>
+        prev.map((s) => (s.id === id ? { ...s, workingDir: res.workingDir, buffer: res.buffer || [] } : s)),
+      );
+      setActiveSessionId(id);
+      setMobileNav('terminal');
+    },
+    [sessions, activeProject.path],
+  );
+
   const sendSignal = useCallback(
     (signal: 'SIGINT' | 'SIGTERM' | 'CLEAR') => {
       const adapter = getBackendAdapter();
@@ -2447,6 +2478,7 @@ export function RelayProvider({ children }: { children: ReactNode }) {
         executeCommand,
         sendSignal,
         completeLine,
+        continueConversation,
         history,
         cliTools,
         refreshCliTools,

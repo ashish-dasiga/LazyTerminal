@@ -1,5 +1,6 @@
 import path from 'path';
 import fs from 'fs';
+import { deleteConversation, getConversation, listConversations } from './aiConversations';
 import express, { Request, Response, NextFunction, Router } from 'express';
 import os from 'os';
 import { HostConfig, loadHostConfig } from './config';
@@ -62,6 +63,30 @@ export function isLoopbackAddress(ip: string | undefined): boolean {
     ip === '::ffff:127.0.0.1' ||
     ip.startsWith('127.')
   );
+}
+
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/**
+ * True only for the PC user's own app: a loopback connection whose Host header names loopback
+ * (blocks DNS rebinding) and that is not a cross-site browser request (blocks any web page open on
+ * the PC from reading the pairing code or controlling the host). Same-origin pages and non-browser
+ * callers (no Origin header) pass; extra dev origins can be listed in LAZY_TERMINAL_TRUSTED_ORIGINS.
+ */
+export function isTrustedLocalRequest(req: Request): boolean {
+  if (!isLoopbackAddress(req.ip || req.socket?.remoteAddress)) return false;
+  const hostHeader = String(req.headers.host || '');
+  const hostname = hostHeader.startsWith('[') ? hostHeader.slice(0, hostHeader.indexOf(']') + 1) : hostHeader.split(':')[0];
+  if (!LOOPBACK_HOSTNAMES.has(hostname.toLowerCase()) && !hostname.startsWith('127.')) return false;
+  const origin = req.headers.origin;
+  if (!origin) {
+    // Browsers send Sec-Fetch-Site on every request; a cross-site one without Origin is still refused.
+    const site = String(req.headers['sec-fetch-site'] || '');
+    return !site || site === 'same-origin' || site === 'none';
+  }
+  if (origin === `http://${hostHeader}` || origin === `https://${hostHeader}`) return true;
+  const extra = (process.env.LAZY_TERMINAL_TRUSTED_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean);
+  return extra.includes(origin);
 }
 
 export function extractSessionToken(req: Request): string | undefined {
@@ -178,7 +203,7 @@ export function createHostCompanion(
     const token = extractSessionToken(req);
     if (
       pairing.validateSessionToken(token) ||
-      isLoopbackAddress(req.ip || req.socket?.remoteAddress)
+      isTrustedLocalRequest(req)
     ) {
       next();
       return;
@@ -296,7 +321,7 @@ export function createHostCompanion(
   // 3. Mobile Pairing & Session Handshake
   // Full PC dashboard data (pairing code, QR payload, addresses, phone state). PC only.
   router.get('/host/dashboard', (req: Request, res: Response) => {
-    if (!isLoopbackAddress(req.ip || req.socket?.remoteAddress)) {
+    if (!isTrustedLocalRequest(req)) {
       res.status(403).json({
         error: { code: 'LOCAL_ONLY', message: 'The host dashboard is only available on the PC itself.', retryable: false },
       });
@@ -307,7 +332,7 @@ export function createHostCompanion(
 
   // Disconnect one phone from the PC screen.
   router.post('/host/phones/:id/disconnect', (req: Request, res: Response) => {
-    if (!isLoopbackAddress(req.ip || req.socket?.remoteAddress)) {
+    if (!isTrustedLocalRequest(req)) {
       res.status(403).json({
         error: { code: 'LOCAL_ONLY', message: 'Only the PC itself can disconnect phones.', retryable: false },
       });
@@ -404,7 +429,7 @@ export function createHostCompanion(
     '/host/status',
     requireSessionAuth,
     (req: Request, res: Response) => {
-      const isLocal = isLoopbackAddress(req.ip || req.socket?.remoteAddress);
+      const isLocal = isTrustedLocalRequest(req);
       res.status(200).json({
         ...pairing.getHostDeviceInfo({ includePairingToken: isLocal }),
         activeWorkspaceRoot: config.defaultWorkspaceRoot,
@@ -555,6 +580,31 @@ export function createHostCompanion(
       }
     },
   );
+
+  // AI chat history (kept on this PC only): list, read, forget, and continue a conversation.
+  router.get('/ai/conversations', requireSessionAuth, (req: Request, res: Response) => {
+    const provider = typeof req.query.provider === 'string' ? req.query.provider : undefined;
+    res.status(200).json({ conversations: listConversations(provider) });
+  });
+  router.get('/ai/conversations/:id', requireSessionAuth, (req: Request, res: Response) => {
+    const conv = getConversation(String(req.params.id));
+    if (!conv) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Conversation not found.', retryable: false } });
+      return;
+    }
+    res.status(200).json(conv);
+  });
+  router.delete('/ai/conversations/:id', requireSessionAuth, (req: Request, res: Response) => {
+    res.status(200).json({ deleted: deleteConversation(String(req.params.id)) });
+  });
+  router.post('/pty/sessions/:id/resume', requireSessionAuth, (req: Request, res: Response) => {
+    const result = terminal.resumeConversation(String(req.params.id), String(req.body?.conversationId || ''));
+    if (!result.ok) {
+      res.status(result.status).json({ error: { code: 'RESUME_FAILED', message: result.error, retryable: false } });
+      return;
+    }
+    res.status(200).json(result);
+  });
 
   router.get('/ai/permissions', requireSessionAuth, (_req: Request, res: Response) => {
     res.status(200).json({ ...readAiPermissionSettings(), defaultAllowedTools: DEFAULT_CLAUDE_ALLOWED_TOOLS });
