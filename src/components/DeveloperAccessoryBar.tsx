@@ -1,57 +1,92 @@
 import React, { useState, useRef, KeyboardEvent } from 'react';
 import { useRelay } from '../context/RelayContext';
-import { Send, CornerDownLeft, ArrowUp, ArrowDown, X, MoreHorizontal } from 'lucide-react';
+import { Send, CornerDownLeft, ArrowUp, ArrowDown, X, Square, Keyboard, Folder, File, Image as ImageIcon } from 'lucide-react';
+import { AiAttachButton, AiAttachment, promptWithAttachments } from './AiAttachments';
 
 interface DeveloperAccessoryBarProps {
   onFocusInput?: () => void;
 }
 
-export function DeveloperAccessoryBar({ onFocusInput }: DeveloperAccessoryBarProps) {
-  const {
-    executeCommand,
-    sendSignal,
-    history,
-    device,
-    activeProject,
-    activeSession,
-  } = useRelay();
+const AI_TYPES = new Set(['claude', 'codex', 'gemini', 'antigravity']);
+
+const AI_NAMES: Record<string, string> = {
+  claude: 'Claude Code',
+  codex: 'Codex',
+  gemini: 'Gemini',
+  antigravity: 'Antigravity',
+};
+
+/**
+ * Composer under the terminal. Shell sessions get one scrollable row of keys (Esc, Tab, Ctrl+C,
+ * history, symbols, suggestions); AI sessions get a plain message box with a Stop button,
+ * because those keys mean nothing to an AI agent.
+ */
+export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
+  const { executeCommand, sendSignal, history, device, activeSession, completeLine } = useRelay();
 
   const [inputVal, setInputVal] = useState('');
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
-  const [showMoreKeys, setShowMoreKeys] = useState<boolean>(false);
+  const [showKeys, setShowKeys] = useState<boolean>(true);
   const inputRef = useRef<HTMLInputElement>(null);
+  // Tab completion state: the matches for the line the user typed, and which one is shown.
+  const tabRef = useRef<{ typed: string; lines: string[]; index: number; shown: string } | null>(null);
+  const [tabHint, setTabHint] = useState<string>('');
+  const [attachments, setAttachments] = useState<AiAttachment[]>([]);
 
-  // Quick suggestions for the secondary drawer
-  const getSuggestions = () => {
-    if (activeSession.type === 'claude') {
-      return ['claude "explain code"', 'claude "review diff"'];
-    }
-    if (activeSession.type === 'codex') {
-      return ['codex "generate tests"', 'codex "explain function"'];
-    }
-    if (activeSession.type === 'gemini') {
-      return ['gemini "analyze repo"', 'gemini auth login'];
-    }
-    if (activeSession.type === 'antigravity') {
-      return ['antigravity status', 'antigravity connect'];
-    }
-    if (activeSession.type === 'build') {
-      return ['npm run dev', 'npm run build', 'npm test'];
-    }
-    return ['git status', 'git diff', 'npm test', 'dir', 'cargo check'];
-  };
+  const isAi = AI_TYPES.has(activeSession.type);
 
-  const suggestions = getSuggestions();
+  const suggestions =
+    activeSession.type === 'build'
+      ? ['npm run dev', 'npm run build', 'npm test']
+      : ['git status', 'git pull', 'npm install', 'npm run dev', 'ls'];
+
+  const canSend = Boolean(inputVal.trim()) || (isAi && attachments.length > 0);
 
   const handleSend = () => {
-    if (!inputVal.trim()) return;
-    executeCommand(inputVal);
+    if (!canSend) return;
+    if (isAi && attachments.length > 0) {
+      executeCommand(promptWithAttachments(inputVal.trim() || 'Please look at the attached items.', attachments));
+      setAttachments([]);
+    } else {
+      executeCommand(inputVal);
+    }
     setInputVal('');
+    tabRef.current = null;
+    setTabHint('');
     setHistoryIndex(-1);
   };
 
+  /** Tab: complete the last word as a path; pressing Tab again cycles through the matches. */
+  const handleTab = async (backwards = false) => {
+    inputRef.current?.focus();
+    const current = tabRef.current;
+    if (current && current.shown === inputVal && current.lines.length > 0) {
+      const n = current.lines.length;
+      const index = (current.index + (backwards ? n - 1 : 1)) % n;
+      current.index = index;
+      current.shown = current.lines[index];
+      setInputVal(current.shown);
+      setTabHint(n > 1 ? `${index + 1} of ${n}` : '');
+      return;
+    }
+    const typed = inputVal;
+    const lines = await completeLine(typed);
+    if (lines.length === 0) {
+      tabRef.current = null;
+      setTabHint('No matches');
+      window.setTimeout(() => setTabHint(''), 1200);
+      return;
+    }
+    tabRef.current = { typed, lines, index: 0, shown: lines[0] };
+    setInputVal(lines[0]);
+    setTabHint(lines.length > 1 ? `1 of ${lines.length}` : '');
+  };
+
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter') {
+    if (e.key === 'Tab' && !isAi) {
+      e.preventDefault();
+      void handleTab(e.shiftKey);
+    } else if (e.key === 'Enter') {
       e.preventDefault();
       handleSend();
     } else if (e.key === 'ArrowUp') {
@@ -81,118 +116,46 @@ export function DeveloperAccessoryBar({ onFocusInput }: DeveloperAccessoryBarPro
     inputRef.current?.focus();
   };
 
+  const key =
+    'h-8 min-w-[36px] px-2.5 shrink-0 rounded-md bg-white/[0.04] hover:bg-white/[0.08] active:bg-white/[0.12] text-zinc-300 text-[11px] font-mono flex items-center justify-center transition-colors cursor-pointer';
+
+  const placeholder = !device.isOnline
+    ? 'Draft command (queued until the PC is back)…'
+    : isAi
+      ? `Message ${AI_NAMES[activeSession.type] || 'the agent'}…`
+      : `Run command on ${activeSession.workingDir ? activeSession.workingDir.split(/[\\/]/).filter(Boolean).pop() || activeSession.workingDir : 'PC'}…`;
+
   return (
-    <div className="bg-[#15171d] border-t border-[#252831] px-3 pt-1.5 pb-2 space-y-1.5 shrink-0 z-20 select-none">
-      {/* 1. Main Keyboard Accessory Bar (Esc, Tab, Ctrl+C, Ctrl+D, ↑, ↓, and ···) */}
-      <div className="flex items-center gap-1.5">
-        <button
-          onClick={() => {
-            setInputVal('');
-            inputRef.current?.blur();
-          }}
-          className="h-7 min-w-[34px] px-2 bg-[#1c1f26] hover:bg-[#232731] active:bg-[#282d38] text-zinc-300 hover:text-white border border-[#2b303b] rounded text-[11px] font-mono transition-colors cursor-pointer"
-          title="Escape"
-        >
-          Esc
-        </button>
-
-        <button
-          onClick={() => insertText('  ')}
-          className="h-7 min-w-[34px] px-2 bg-[#1c1f26] hover:bg-[#232731] active:bg-[#282d38] text-zinc-300 hover:text-white border border-[#2b303b] rounded text-[11px] font-mono transition-colors cursor-pointer"
-          title="Tab indent"
-        >
-          Tab
-        </button>
-
-        <button
-          onClick={() => sendSignal('SIGINT')}
-          className="h-7 px-2 bg-[#1c1f26] hover:bg-rose-950/30 text-zinc-300 hover:text-rose-200 border border-[#2b303b] rounded text-[11px] font-mono transition-colors cursor-pointer"
-          title="Send SIGINT (Ctrl+C)"
-        >
-          Ctrl+C
-        </button>
-
-        <button
-          onClick={() => sendSignal('SIGINT')}
-          className="h-7 px-2 bg-[#1c1f26] hover:bg-[#232731] text-zinc-300 hover:text-white border border-[#2b303b] rounded text-[11px] font-mono transition-colors cursor-pointer"
-          title="Send EOF (Ctrl+D)"
-        >
-          Ctrl+D
-        </button>
-
-        <button
-          onClick={() => navigateHistory('up')}
-          className="h-7 min-w-[32px] px-1.5 bg-[#1c1f26] hover:bg-[#232731] active:bg-[#282d38] text-zinc-300 hover:text-white border border-[#2b303b] rounded text-[11px] font-mono flex items-center justify-center transition-colors cursor-pointer"
-          title="Previous command in history (↑)"
-        >
-          <ArrowUp className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          onClick={() => navigateHistory('down')}
-          className="h-7 min-w-[32px] px-1.5 bg-[#1c1f26] hover:bg-[#232731] active:bg-[#282d38] text-zinc-300 hover:text-white border border-[#2b303b] rounded text-[11px] font-mono flex items-center justify-center transition-colors cursor-pointer"
-          title="Next command in history (↓)"
-        >
-          <ArrowDown className="w-3.5 h-3.5" />
-        </button>
-
-        <div className="flex-1" />
-
-        {/* More Keys Toggle (···) */}
-        <button
-          onClick={() => setShowMoreKeys(!showMoreKeys)}
-          className={`h-7 px-2 rounded border text-xs font-mono flex items-center gap-1 transition-colors cursor-pointer ${
-            showMoreKeys
-              ? 'bg-[#242833] text-blue-400 border-blue-500/50'
-              : 'bg-[#1c1f26] hover:bg-[#232731] text-zinc-400 hover:text-zinc-200 border-[#2b303b]'
-          }`}
-          title="Toggle more keyboard shortcuts and symbols"
-        >
-          <MoreHorizontal className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {/* 2. Secondary Hidden Keys Row (Expands when ··· is tapped) */}
-      {showMoreKeys && (
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pt-0.5 pb-1 animate-in fade-in duration-100">
-          <button
-            onClick={() => insertText('|')}
-            className="h-6.5 px-2 bg-[#191c23] hover:bg-[#222630] text-zinc-300 rounded text-xs font-mono border border-[#272b35] cursor-pointer"
-            title="Pipe symbol"
-          >
-            |
+    <div className="bg-[#13151a] border-t border-white/[0.06] px-3 pt-2 pb-2.5 space-y-2 shrink-0 z-20 select-none">
+      {!isAi && showKeys && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" data-testid="terminal-keys">
+          <button onClick={() => { setInputVal(''); inputRef.current?.blur(); }} className={key} title="Escape">
+            Esc
           </button>
-          <button
-            onClick={() => insertText('~')}
-            className="h-6.5 px-2 bg-[#191c23] hover:bg-[#222630] text-zinc-300 rounded text-xs font-mono border border-[#272b35] cursor-pointer"
-            title="Home directory ~"
-          >
-            ~
+          <button onClick={() => void handleTab()} className={key} title="Complete the path (press again to cycle)" data-testid="terminal-tab">
+            Tab
           </button>
-          <button
-            onClick={() => insertText('/')}
-            className="h-6.5 px-2 bg-[#191c23] hover:bg-[#222630] text-zinc-300 rounded text-xs font-mono border border-[#272b35] cursor-pointer"
-            title="Slash"
-          >
-            /
+          <button onClick={() => sendSignal('SIGINT')} className={`${key} hover:text-rose-200`} title="Send SIGINT (Ctrl+C)">
+            Ctrl+C
           </button>
-          <button
-            onClick={() => insertText('-')}
-            className="h-6.5 px-2 bg-[#191c23] hover:bg-[#222630] text-zinc-300 rounded text-xs font-mono border border-[#272b35] cursor-pointer"
-            title="Hyphen"
-          >
-            -
+          <button onClick={() => sendSignal('SIGINT')} className={key} title="Send EOF (Ctrl+D)">
+            Ctrl+D
           </button>
-          <button
-            onClick={() => sendSignal('CLEAR')}
-            className="h-6.5 px-2 bg-[#191c23] hover:bg-[#222630] text-zinc-400 hover:text-rose-300 rounded text-xs font-mono border border-[#272b35] cursor-pointer"
-            title="Clear screen"
-          >
+          <button onClick={() => navigateHistory('up')} className={key} title="Previous command in history (↑)">
+            <ArrowUp className="w-3.5 h-3.5" />
+          </button>
+          <button onClick={() => navigateHistory('down')} className={key} title="Next command in history (↓)">
+            <ArrowDown className="w-3.5 h-3.5" />
+          </button>
+          {['|', '~', '/', '-', '>'].map((c) => (
+            <button key={c} onClick={() => insertText(c)} className={key} title={`Insert ${c}`}>
+              {c}
+            </button>
+          ))}
+          <button onClick={() => sendSignal('CLEAR')} className={`${key} hover:text-rose-300`} title="Clear screen">
             Clear
           </button>
-
-          <span className="text-zinc-600 text-xs px-0.5">|</span>
-
+          <span className="w-px h-4 bg-white/10 shrink-0" />
           {suggestions.map((sug) => (
             <button
               key={sug}
@@ -200,7 +163,7 @@ export function DeveloperAccessoryBar({ onFocusInput }: DeveloperAccessoryBarPro
                 setInputVal(sug);
                 inputRef.current?.focus();
               }}
-              className="h-6.5 px-2 bg-[#191c23] hover:bg-[#222630] text-zinc-400 hover:text-white rounded text-[11px] font-mono border border-[#272b35] shrink-0 cursor-pointer"
+              className={`${key} text-zinc-400 whitespace-nowrap`}
             >
               {sug}
             </button>
@@ -208,35 +171,110 @@ export function DeveloperAccessoryBar({ onFocusInput }: DeveloperAccessoryBarPro
         </div>
       )}
 
-      {/* 3. Restrained, Clean Terminal Command Input Bar */}
-      <div className="relative flex items-center gap-2">
-        <div className="relative flex-1 flex items-center group">
-          <span className="absolute left-3 text-zinc-400 font-mono text-xs pointer-events-none select-none">
-            $
-          </span>
+      {isAi && /^\/\S*$/.test(inputVal) && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" data-testid="ai-slash-suggestions">
+          {(activeSession.type === 'claude' || activeSession.type === 'codex' || activeSession.type === 'antigravity'
+            ? ['/model', '/effort', '/new', '/status', '/help']
+            : ['/model', '/new', '/status', '/help']
+          )
+            .filter((c) => c.startsWith(inputVal.toLowerCase()))
+            .map((c) => (
+              <button
+                key={c}
+                type="button"
+                onClick={() => {
+                  setInputVal(c === '/new' || c === '/status' || c === '/help' ? c : `${c} `);
+                  inputRef.current?.focus();
+                }}
+                className={`${key} text-blue-200 whitespace-nowrap`}
+              >
+                {c}
+              </button>
+            ))}
+        </div>
+      )}
 
+      {isAi && attachments.length > 0 && (
+        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar" data-testid="ai-attachments">
+          {attachments.map((a) => {
+            const Icon = a.kind === 'folder' ? Folder : a.kind === 'image' ? ImageIcon : File;
+            return (
+              <span
+                key={a.path}
+                title={a.path}
+                className="flex items-center gap-1.5 h-7 pl-2 pr-1 shrink-0 max-w-[200px] rounded-lg bg-white/[0.06] text-[11px] text-zinc-200"
+              >
+                <Icon className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <span className="truncate">{a.name}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((list) => list.filter((x) => x.path !== a.path))}
+                  className="p-0.5 text-zinc-500 hover:text-white cursor-pointer"
+                  aria-label={`Remove ${a.name}`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
+
+      <div className="relative flex items-center gap-2">
+        {isAi && (
+          <AiAttachButton
+            sessionId={activeSession.id}
+            startDir={activeSession.workingDir || ''}
+            disabled={!device.isOnline}
+            onAdd={(a) => setAttachments((list) => (list.some((x) => x.path === a.path) ? list : [...list, a]))}
+          />
+        )}
+        {!isAi && (
+          <button
+            type="button"
+            onClick={() => setShowKeys((v) => !v)}
+            className={`h-11 w-9 shrink-0 rounded-xl flex items-center justify-center transition-colors cursor-pointer ${
+              showKeys ? 'text-blue-300 bg-blue-500/10' : 'text-zinc-500 bg-white/[0.04]'
+            }`}
+            title={showKeys ? 'Hide keys' : 'Show keys'}
+            aria-label={showKeys ? 'Hide keys' : 'Show keys'}
+          >
+            <Keyboard className="w-4 h-4" />
+          </button>
+        )}
+        <div className="relative flex-1 flex items-center">
+          {!isAi && (
+            <span className="absolute left-3 text-zinc-500 font-mono text-xs pointer-events-none select-none">$</span>
+          )}
           <input
             ref={inputRef}
             type="text"
             value={inputVal}
-            onChange={(e) => setInputVal(e.target.value)}
+            onChange={(e) => {
+              setInputVal(e.target.value);
+              tabRef.current = null;
+              setTabHint('');
+            }}
             onKeyDown={handleKeyDown}
-            placeholder={
-              device.isOnline
-                ? `Run command on ${activeProject.name}...`
-                : `Draft command (queued locally)...`
-            }
-            className="w-full h-11 pl-7 pr-8 bg-[#181a20] border border-[#2b2f3b] hover:border-[#373c4a] focus:border-blue-500 focus:ring-1 focus:ring-blue-500/20 rounded-md text-xs font-mono text-zinc-100 placeholder:text-zinc-500 outline-none transition-colors"
+            placeholder={placeholder}
+            className={`w-full h-11 ${isAi ? 'pl-3.5 font-sans text-[13px]' : 'pl-7 font-mono text-xs'} pr-8 bg-[#1a1d24] border border-white/[0.07] focus:border-blue-500/70 rounded-xl text-zinc-100 placeholder:text-zinc-500 outline-none transition-colors`}
             autoCapitalize="off"
             autoCorrect="off"
             autoComplete="off"
             spellCheck="false"
           />
-
+          {tabHint && (
+            <span
+              data-testid="terminal-tab-hint"
+              className="absolute right-8 px-1.5 py-0.5 rounded bg-white/[0.06] text-[10px] font-mono text-zinc-400 pointer-events-none"
+            >
+              {tabHint}
+            </span>
+          )}
           {inputVal && (
             <button
               onClick={() => setInputVal('')}
-              className="absolute right-2.5 p-1 text-zinc-400 hover:text-white cursor-pointer transition-colors"
+              className="absolute right-2.5 p-1 text-zinc-500 hover:text-white cursor-pointer transition-colors"
               title="Clear input"
             >
               <X className="w-3.5 h-3.5" />
@@ -244,24 +282,33 @@ export function DeveloperAccessoryBar({ onFocusInput }: DeveloperAccessoryBarPro
           )}
         </div>
 
-        <button
-          onClick={handleSend}
-          disabled={!inputVal.trim()}
-          className={`h-11 px-3.5 rounded-md font-medium text-xs flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
-            inputVal.trim()
-              ? device.isOnline
-                ? 'bg-blue-600 hover:bg-blue-500 text-white shadow-xs'
-                : 'bg-amber-600 hover:bg-amber-500 text-white shadow-xs'
-              : 'bg-[#1b1d24] text-zinc-600 border border-[#262933] cursor-not-allowed'
-          }`}
-          title={device.isOnline ? 'Execute on Windows PC' : 'Buffer locally while offline'}
-        >
-          {device.isOnline ? (
-            <Send className="w-3.5 h-3.5" />
-          ) : (
-            <CornerDownLeft className="w-3.5 h-3.5" />
-          )}
-        </button>
+        {activeSession.isRunning && !canSend ? (
+          <button
+            onClick={() => sendSignal('SIGINT')}
+            className="h-11 w-11 rounded-xl flex items-center justify-center bg-rose-500/15 text-rose-300 hover:bg-rose-500/25 cursor-pointer shrink-0"
+            title={isAi ? 'Stop the agent' : 'Stop the running command (Ctrl+C)'}
+            aria-label="Stop"
+            data-testid="terminal-stop-btn"
+          >
+            <Square className="w-3.5 h-3.5 fill-current" />
+          </button>
+        ) : (
+          <button
+            onClick={handleSend}
+            disabled={!canSend}
+            className={`h-11 w-11 rounded-xl flex items-center justify-center transition-colors cursor-pointer shrink-0 ${
+              canSend
+                ? device.isOnline
+                  ? 'bg-blue-600 hover:bg-blue-500 text-white'
+                  : 'bg-amber-600 hover:bg-amber-500 text-white'
+                : 'bg-white/[0.04] text-zinc-600 cursor-not-allowed'
+            }`}
+            title={device.isOnline ? 'Send to the PC' : 'Buffer locally while offline'}
+            aria-label="Send"
+          >
+            {device.isOnline ? <Send className="w-4 h-4" /> : <CornerDownLeft className="w-4 h-4" />}
+          </button>
+        )}
       </div>
     </div>
   );

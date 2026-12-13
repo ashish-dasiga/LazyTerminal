@@ -16,6 +16,15 @@ import {
   resolveAuthorizedWorkingDir,
 } from './config';
 import { validateCommandSafety } from './commandGuard';
+import { findWindowsPython } from '../services/previewService';
+import { completePathLine, CompletionResult } from './pathCompletion';
+import {
+  AiSessionSettings,
+  getConversation,
+  handleSlashCommand,
+  newConversationId,
+  recordTurn,
+} from './aiConversations';
 import {
   executeAiProviderTurn,
   inspectProviderAuth,
@@ -84,8 +93,15 @@ interface ManagedSessionState {
   proc: ChildProcessWithoutNullStreams | null;
   activeAiChild?: ChildProcess | null;
   providerSessionId?: string;
+  /** Chat history id of the AI conversation running in this session (aiConversations.ts). */
+  conversationId?: string;
+  conversationTitle?: string;
+  /** Model / effort picked with /model and /effort. */
+  aiSettings?: AiSessionSettings;
   aiCancelled?: boolean;
   readyPromise: Promise<void> | null;
+  /** Folder the shell should move to before its next command (set from the Explorer). */
+  pendingCd?: string;
   initBuffer: string;
   isInitializing: boolean;
   pending: PendingCommandExecution | null;
@@ -266,8 +282,9 @@ function findExecutableOnPathOnly(binaryNames: string[]): string | null {
       ? (process.env.PATHEXT || '.COM;.EXE;.BAT;.CMD').split(';')
       : [''];
 
-  for (const name of binaryNames) {
-    for (const dir of pathDirs) {
+  // PATH order wins over name order, as on Windows itself: an earlier folder's claude.cmd beats a later claude.exe.
+  for (const dir of pathDirs) {
+    for (const name of binaryNames) {
       const hasKnownExt = pathExts.some((ext) =>
         ext && name.toLowerCase().endsWith(ext.toLowerCase()),
       );
@@ -643,7 +660,7 @@ export class TerminalSessionManager {
             state.initBuffer = '';
             resolveReady?.();
           }
-        }, 3000)
+        }, 10000)
       : null;
 
     child.stdout.setEncoding('utf8');
@@ -667,7 +684,10 @@ export class TerminalSessionManager {
         }
         return;
       }
-      this.handleProcessOutput(state, chunk, 'output');
+      // A slow shell can print its start-up marker after the fallback timer gave up on it.
+      const cleaned = chunk.includes('__LT_SHELL_READY__') ? chunk.replace(/__LT_SHELL_READY__\r?\n?/g, '') : chunk;
+      if (!cleaned) return;
+      this.handleProcessOutput(state, cleaned, 'output');
     });
 
     child.stderr.on('data', (chunk: string) => {
@@ -942,7 +962,28 @@ export class TerminalSessionManager {
     return meta;
   }
 
-  public async executeCommand(
+  private readonly commandChains = new Map<string, { tail: Promise<unknown> }>();
+
+  /** Commands typed quickly run in order: each waits up to 3s for the one before it instead of being refused. */
+  public executeCommand(
+    req: ExecuteCommandRequest,
+  ): Promise<ExecuteCommandResponse & { workingDir?: string }> {
+    let chain = this.commandChains.get(req.sessionId);
+    if (!chain) this.commandChains.set(req.sessionId, (chain = { tail: Promise.resolve() }));
+    const own = chain;
+    const grace = new Promise<void>((r) => setTimeout(r, 3000).unref());
+    // A still-running command (dev server, long prompt) gets the busy message as before.
+    const run = Promise.race([own.tail, grace]).then(() =>
+      // Closed or Ctrl+C'd while waiting: drop it rather than reopen a shell.
+      this.commandChains.get(req.sessionId) === own
+        ? this.executeCommandNow(req)
+        : { commandId: '', exitCode: 130, lines: [{ type: 'system' as const, content: `Skipped: ${req.command.trim()}` }] },
+    );
+    own.tail = run.catch(() => {});
+    return run;
+  }
+
+  private async executeCommandNow(
     req: ExecuteCommandRequest,
   ): Promise<ExecuteCommandResponse & { workingDir?: string }> {
     const commandId = `cmd-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
@@ -1039,6 +1080,34 @@ export class TerminalSessionManager {
       }
     }
 
+    // 3c. On Windows, `python` without Python installed runs the Microsoft Store placeholder, which
+    // pops up the Store on the PC. Use the py launcher if that's what is installed, else explain.
+    let commandToRun = req.command;
+    if (process.platform === 'win32' && !isAiProviderSessionType(state.session.type) && this.shellKind(state.session.type) !== 'bash') {
+      const m = req.command.trim().match(/^(python3?)(\.exe)?(?=\s|$)/i);
+      if (m) {
+        const { pythonExe, py } = findWindowsPython();
+        const rest = req.command.trim().slice(m[0].length);
+        if (pythonExe) {
+          // Windows Python has no python3.exe, so `python3` is the Store stub: run `python`, which an active venv still wins.
+          if (/^python3/i.test(m[1])) commandToRun = `python${rest}`;
+        } else if (py) {
+          commandToRun = `py -3${rest}`;
+        } else {
+          const msg =
+            'Python is not installed on this PC, so Windows would open the Microsoft Store instead. Install Python for free from https://www.python.org/downloads/ (tick "Add python.exe to PATH"), then try again.';
+          this.pushToSessionBuffer(state, 'input', req.command.trim());
+          this.pushToSessionBuffer(state, 'system', msg);
+          return {
+            commandId,
+            exitCode: 127,
+            workingDir: state.session.workingDir,
+            lines: [{ type: 'system', content: msg }],
+          };
+        }
+      }
+    }
+
     // 4. Reject concurrent execution on the same session while busy
     if (state.pending) {
       const busyMsg =
@@ -1057,10 +1126,36 @@ export class TerminalSessionManager {
       ...state.session.history.filter((h) => h !== trimmedCmd),
     ].slice(0, 100);
     this.pushToSessionBuffer(state, 'input', trimmedCmd);
+    // What the shell actually runs (may differ from what was typed, see 3c).
+    const shellCmd = commandToRun.trim();
 
     // 5. Dedicated AI CLI session execution (Claude Code, Gemini CLI, Codex CLI, Antigravity)
     if (isAiProviderSessionType(state.session.type)) {
       const providerId = state.session.type;
+      // The CLI's own settings (/model, /effort, /new, /status, /help), handled here because print
+      // mode can't take them. Other /commands go to the CLI unchanged.
+      const slash = trimmedCmd.startsWith('/')
+        ? handleSlashCommand(providerId, trimmedCmd, state.aiSettings || {}, {
+            workingDir: state.session.workingDir,
+            conversationTitle: state.conversationTitle,
+          })
+        : ({ handled: false } as const);
+      if (slash.handled) {
+        if (slash.settings) state.aiSettings = slash.settings;
+        if (slash.newConversation) {
+          state.providerSessionId = undefined;
+          state.conversationId = undefined;
+          state.conversationTitle = undefined;
+        }
+        this.pushToSessionBuffer(state, 'system', slash.message);
+        state.emitter.emit('commandComplete', { commandId, exitCode: 0, workingDir: state.session.workingDir });
+        return {
+          commandId,
+          exitCode: 0,
+          workingDir: state.session.workingDir,
+          lines: [{ type: 'system', content: slash.message }],
+        };
+      }
       const meta = KNOWN_AI_CLIS[providerId];
       const executablePath = findExecutableOnPath(meta.binaryCandidates)!;
       // Agent turns (Codex editing a project, etc.) often take minutes. LAZY_TERMINAL_AI_TIMEOUT_MS overrides.
@@ -1093,6 +1188,7 @@ export class TerminalSessionManager {
           rawInput: trimmedCmd,
           workingDir: state.session.workingDir,
           providerSessionId: state.providerSessionId,
+          settings: state.aiSettings,
           envOverrides: req.envOverrides,
           augmentedPath: buildAugmentedPathEnv(),
           timeoutMs: aiTimeoutMs,
@@ -1116,6 +1212,19 @@ export class TerminalSessionManager {
           state.session.activePid = undefined;
           state.session.isRunning = false;
           state.providerSessionId = turnRes.nextProviderSessionId;
+          if (!state.conversationId) {
+            state.conversationId = newConversationId();
+            state.conversationTitle = trimmedCmd.replace(/\s+/g, ' ').slice(0, 80);
+          }
+          recordTurn({
+            id: state.conversationId,
+            provider: providerId,
+            providerSessionId: turnRes.nextProviderSessionId,
+            prompt: trimmedCmd,
+            workingDir: state.session.workingDir,
+            lines: pending.lines.map((l) => ({ type: l.type, content: l.content })),
+            settings: state.aiSettings,
+          });
 
           state.emitter.emit('commandComplete', {
             commandId,
@@ -1191,6 +1300,8 @@ export class TerminalSessionManager {
         /^[A-Za-z_][A-Za-z0-9_]*$/.test(k),
       );
 
+      const cdTarget = state.pendingCd;
+      state.pendingCd = undefined;
       const kind = this.shellKind(state.session.type);
       if (kind === 'cmd') {
         const envCommands = envEntries
@@ -1198,8 +1309,9 @@ export class TerminalSessionManager {
           .join('\r\n');
         const payload =
           [
+            ...(cdTarget ? [`cd /d "${cdTarget.replace(/"/g, '')}"`] : []),
             ...(envCommands ? [envCommands] : []),
-            trimmedCmd,
+            shellCmd,
             `echo __LT_DONE_${commandId}__:%ERRORLEVEL%:%CD%`,
           ].join('\r\n') + '\r\n';
         child.stdin.write(payload);
@@ -1209,8 +1321,9 @@ export class TerminalSessionManager {
           .join('\n');
         const payload =
           [
+            ...(cdTarget ? [`cd '${cdTarget.replace(/\\/g, '/').replace(/'/g, "'\\''")}'`] : []),
             ...(envCommands ? [envCommands] : []),
-            trimmedCmd,
+            shellCmd,
             `__lt_ec=$?; printf "__LT_DONE_${commandId}__:%d:%s\\n" "$__lt_ec" "$(pwd -W 2>/dev/null || pwd)"`,
           ].join('\n') + '\n';
         child.stdin.write(payload);
@@ -1221,7 +1334,8 @@ export class TerminalSessionManager {
         const envSetup = envEntries
           .map(([k, v]) => `$env:${k} = '${String(v).replace(/'/g, "''")}'`)
           .join('\n');
-        const fullScript = envSetup ? `${envSetup}\n${trimmedCmd}` : trimmedCmd;
+        const cdLine = cdTarget ? `Set-Location -LiteralPath '${cdTarget.replace(/'/g, "''")}'` : '';
+        const fullScript = [cdLine, envSetup, shellCmd].filter(Boolean).join('\n');
         const b64 = Buffer.from(fullScript, 'utf8').toString('base64');
 
         const singleLinePayload =
@@ -1238,9 +1352,104 @@ export class TerminalSessionManager {
     });
   }
 
+  /**
+   * Move a session to another folder without printing a command, so the Explorer and the
+   * terminal stay on the same folder. A shell that is already running gets a quiet cd; a shell
+   * that hasn't started yet just starts there.
+   */
+  public setWorkingDir(
+    sessionId: string,
+    workingDir: string,
+  ): { ok: true; workingDir: string } | { ok: false; status: number; error: string } {
+    const dirCheck = resolveAuthorizedWorkingDir(workingDir, this.config);
+    if (!dirCheck.ok) return { ok: false, status: 403, error: dirCheck.error };
+    const target = dirCheck.resolvedPath;
+    if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
+      return { ok: false, status: 404, error: `Folder "${target}" was not found on the PC.` };
+    }
+    const state = this.ensureManagedSession(sessionId, target);
+    if (state.session.workingDir.toLowerCase() === target.toLowerCase()) {
+      return { ok: true, workingDir: state.session.workingDir };
+    }
+    if (state.pending) {
+      return { ok: false, status: 409, error: 'A command is still running in this terminal.' };
+    }
+    if (isAiProviderSessionType(state.session.type)) {
+      // An AI conversation belongs to one folder: the next prompt starts a new one here.
+      state.providerSessionId = undefined;
+    } else if (state.proc && !state.proc.killed && state.proc.exitCode === null) {
+      // Not written to the shell now (a raw line could interleave with its start-up or output):
+      // the next command starts with this cd, inside its tracked payload.
+      state.pendingCd = target;
+    }
+    state.session.workingDir = target;
+    return { ok: true, workingDir: target };
+  }
+
+  /**
+   * Continue a past AI conversation in this session: the CLI resumes it by its own id, and the
+   * session shows the saved transcript so the chat reads on.
+   */
+  public resumeConversation(
+    sessionId: string,
+    conversationId: string,
+  ):
+    | { ok: true; title: string; workingDir: string; provider: string; buffer: TerminalLine[] }
+    | { ok: false; status: number; error: string } {
+    const conv = getConversation(conversationId);
+    if (!conv) return { ok: false, status: 404, error: 'That conversation was not found on the PC.' };
+    const state = this.sessions.get(sessionId);
+    if (!state) return { ok: false, status: 404, error: 'Session not found.' };
+    if (state.session.type !== conv.provider) {
+      return { ok: false, status: 400, error: `Open a ${conv.provider} session to continue this conversation.` };
+    }
+    if (state.pending) return { ok: false, status: 409, error: 'Wait for the current reply to finish first.' };
+    const dirCheck = resolveAuthorizedWorkingDir(conv.workingDir, this.config);
+    if (dirCheck.ok && fs.existsSync(dirCheck.resolvedPath)) state.session.workingDir = dirCheck.resolvedPath;
+    state.providerSessionId = conv.providerSessionId;
+    state.conversationId = conv.id;
+    state.conversationTitle = conv.title;
+    state.aiSettings = conv.settings ? { ...conv.settings } : undefined;
+    state.session.buffer = [];
+    state.emitter.emit('clear');
+    this.pushToSessionBuffer(state, 'system', `Continuing "${conv.title}"`);
+    for (const line of conv.lines) {
+      const type = (['input', 'output', 'error', 'system'].includes(line.type) ? line.type : 'output') as TerminalLine['type'];
+      this.pushToSessionBuffer(state, type, line.content);
+    }
+    if (!conv.providerSessionId) {
+      this.pushToSessionBuffer(
+        state,
+        'system',
+        'This CLI did not give the conversation an id, so it continues from the transcript above as a new chat.',
+      );
+    }
+    return {
+      ok: true,
+      title: conv.title,
+      workingDir: state.session.workingDir,
+      provider: conv.provider,
+      buffer: state.session.buffer,
+    };
+  }
+
+  /** Tab completion: completes the last word of `line` as a path in the session's folder. */
+  public completeLine(sessionId: string, line: string): CompletionResult {
+    const state = this.sessions.get(sessionId);
+    const workingDir = state?.session.workingDir;
+    if (!workingDir) return { lines: [], matches: [] };
+    const result = completePathLine(line, workingDir);
+    // Only offer names from folders the phone is allowed to reach.
+    if (!result.searchDir || !resolveAuthorizedWorkingDir(result.searchDir, this.config).ok) {
+      return { lines: [], matches: [] };
+    }
+    return { lines: result.lines, matches: result.matches };
+  }
+
   public sendSignal(req: SendSignalRequest): void {
     const state = this.sessions.get(req.sessionId);
     if (!state) return;
+    if (req.signal !== 'CLEAR') this.commandChains.delete(req.sessionId);
 
     if (req.signal === 'CLEAR') {
       state.session.buffer = [];
@@ -1295,6 +1504,7 @@ export class TerminalSessionManager {
   }
 
   public closeSession(sessionId: string): void {
+    this.commandChains.delete(sessionId);
     const state = this.sessions.get(sessionId);
     if (!state) return;
 

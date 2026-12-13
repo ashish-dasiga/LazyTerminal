@@ -19,6 +19,8 @@ import {
   Plus,
 } from 'lucide-react';
 import { TerminalSession } from '../types/relay';
+import { AiChatsSheet } from './AiChatsSheet';
+import { History } from 'lucide-react';
 
 interface SessionHeaderProps {
   showSearch: boolean;
@@ -49,6 +51,7 @@ export function SessionDrawer({
 
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
+  const [chatsOpen, setChatsOpen] = useState(false);
 
   const getSessionIcon = (type: TerminalSession['type']) => {
     switch (type) {
@@ -245,7 +248,7 @@ export function SessionDrawer({
 
   return (
     <div
-      className={`bg-[#15171d] border-b border-[#252831] px-3 py-1.5 flex items-center justify-between text-xs font-mono select-none shrink-0 ${
+      className={`bg-[#111318] border-b border-white/[0.05] px-3 py-1.5 flex items-center justify-between text-xs font-mono select-none shrink-0 ${
         isMenuOpen ? 'z-50' : 'z-20'
       }`}
     >
@@ -254,12 +257,11 @@ export function SessionDrawer({
         <button
           onClick={() => setIsMenuOpen(!isMenuOpen)}
           data-testid="session-switcher-btn"
-          className="group flex items-center gap-1.5 px-2 py-1 bg-[#1c1f26] hover:bg-[#232731] active:bg-[#282d38] border border-[#2b303b] hover:border-[#383d4a] rounded transition-colors text-zinc-300 hover:text-white cursor-pointer text-xs"
-          title="Switch shell session"
+          className="group flex items-center gap-2 pl-2.5 pr-2 h-8 bg-white/[0.05] hover:bg-white/[0.08] rounded-full transition-colors text-zinc-300 hover:text-white cursor-pointer text-xs font-sans"
+          title="Switch session (shells and AI agents)"
         >
-          <span className="text-[11px] text-zinc-500 font-sans">session:</span>
           {getSessionIcon(activeSession.type)}
-          <span className="font-medium text-zinc-200 truncate max-w-[140px]">
+          <span className="font-medium text-zinc-100 truncate max-w-[170px]">
             {activeSession.title}
           </span>
           <ChevronDown
@@ -267,6 +269,16 @@ export function SessionDrawer({
               isMenuOpen ? 'rotate-180' : ''
             }`}
           />
+        </button>
+        <button
+          type="button"
+          onClick={() => setChatsOpen(true)}
+          data-testid="ai-history-btn"
+          className="h-8 w-8 rounded-full flex items-center justify-center bg-white/[0.05] hover:bg-white/[0.08] text-zinc-400 hover:text-white cursor-pointer"
+          title="AI chats: continue a past conversation"
+          aria-label="AI chats"
+        >
+          <History className="w-3.5 h-3.5" />
         </button>
 
         {isMenuOpen && (
@@ -384,7 +396,7 @@ export function SessionDrawer({
       <div className="flex items-center gap-1">
         <button
           onClick={() => setShowSearch(!showSearch)}
-          className={`p-1 rounded transition-colors cursor-pointer ${
+          className={`p-2 rounded-lg transition-colors cursor-pointer ${
             showSearch
               ? 'bg-[#222631] text-blue-400'
               : 'text-zinc-400 hover:text-zinc-200 hover:bg-[#1c1f26]'
@@ -394,22 +406,10 @@ export function SessionDrawer({
           <Search className="w-3.5 h-3.5" />
         </button>
 
-        <button
-          onClick={() => setAutoScrollLocked(!autoScrollLocked)}
-          className={`p-1 rounded transition-colors cursor-pointer ${
-            autoScrollLocked
-              ? 'text-emerald-400 hover:bg-[#1c1f26]'
-              : 'text-zinc-500 hover:text-zinc-300 hover:bg-[#1c1f26]'
-          }`}
-          title={autoScrollLocked ? 'Auto-scroll is on' : 'Auto-scroll is paused'}
-        >
-          {autoScrollLocked ? <Lock className="w-3.5 h-3.5" /> : <Unlock className="w-3.5 h-3.5" />}
-        </button>
-
         <div className="relative">
           <button
             onClick={() => setIsOptionsOpen(!isOptionsOpen)}
-            className="p-1 text-zinc-400 hover:text-zinc-200 hover:bg-[#1c1f26] rounded transition-colors cursor-pointer"
+            className="p-2 text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.06] rounded-lg transition-colors cursor-pointer"
             title="Terminal view options"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
@@ -418,7 +418,7 @@ export function SessionDrawer({
           {isOptionsOpen && (
             <>
               <div className="fixed inset-0 z-40" onClick={() => setIsOptionsOpen(false)} />
-              <div className="absolute right-0 top-8 z-50 w-44 bg-[#191c23] border border-[#2b303b] rounded-lg shadow-xl p-2 space-y-2 text-xs font-mono animate-in fade-in duration-100">
+              <div className="absolute right-0 top-9 z-50 w-52 bg-[#191c23] border border-[#2b303b] rounded-lg shadow-xl p-2 space-y-2 text-xs font-mono animate-in fade-in duration-100">
                 <div className="flex items-center justify-between text-zinc-300">
                   <span className="text-[11px] text-zinc-400">Font Size</span>
                   <div className="flex items-center gap-1 bg-[#20242e] px-1.5 py-0.5 rounded border border-[#2b303b]">
@@ -439,6 +439,18 @@ export function SessionDrawer({
                 </div>
 
                 <button
+                  onClick={() => setAutoScrollLocked(!autoScrollLocked)}
+                  className="w-full flex items-center justify-between text-[11px] text-zinc-300 cursor-pointer"
+                  title={autoScrollLocked ? 'Auto-scroll is on' : 'Auto-scroll is paused'}
+                >
+                  <span className="flex items-center gap-1.5">
+                    {autoScrollLocked ? <Lock className="w-3 h-3 text-emerald-400" /> : <Unlock className="w-3 h-3" />}
+                    Follow new output
+                  </span>
+                  <span className={autoScrollLocked ? 'text-emerald-400' : 'text-zinc-500'}>{autoScrollLocked ? 'On' : 'Off'}</span>
+                </button>
+
+                <button
                   onClick={() => {
                     sendSignal('CLEAR');
                     setIsOptionsOpen(false);
@@ -452,6 +464,12 @@ export function SessionDrawer({
           )}
         </div>
       </div>
+      {chatsOpen && (
+        <AiChatsSheet
+          onClose={() => setChatsOpen(false)}
+          provider={['claude', 'codex', 'gemini', 'antigravity'].includes(activeSession.type) ? activeSession.type : undefined}
+        />
+      )}
     </div>
   );
 }

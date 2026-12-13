@@ -8,6 +8,7 @@ import {
 } from '../services/cliDetector';
 import { runDebugManager } from '../services/runDebugService';
 import { previewManager } from '../services/previewService';
+import { previewProxy } from '../host/previewProxy';
 
 export const shreyaRouter = Router();
 
@@ -89,14 +90,30 @@ shreyaRouter.get('/preview/lan-ip', (_req: Request, res: Response) => {
   res.json({ ip });
 });
 
-shreyaRouter.get('/preview/servers', (_req: Request, res: Response) => {
-  const servers = previewManager.listDevServers();
-  res.json(servers);
+/** Servers on the PC, each with a preview proxy port the phone can open (see host/previewProxy). */
+async function listServersWithProxy() {
+  const servers = await previewManager.scanDevServers();
+  for (const server of servers) {
+    if (server.status === 'active') {
+      try {
+        server.previewPort = await previewProxy.ensureProxy(server.port);
+        await previewProxy.refreshTarget(server.port);
+      } catch {
+        server.previewPort = undefined;
+      }
+    } else {
+      server.previewPort = previewProxy.getProxyPort(server.port) ?? undefined;
+    }
+  }
+  return servers;
+}
+
+shreyaRouter.get('/preview/servers', async (_req: Request, res: Response) => {
+  res.json(await listServersWithProxy());
 });
 
-shreyaRouter.get('/preview/ports', (_req: Request, res: Response) => {
-  const servers = previewManager.listDevServers();
-  res.json({ ports: servers });
+shreyaRouter.get('/preview/ports', async (_req: Request, res: Response) => {
+  res.json({ ports: await listServersWithProxy() });
 });
 
 shreyaRouter.post('/preview/servers/start', async (req: Request, res: Response) => {
@@ -107,6 +124,11 @@ shreyaRouter.post('/preview/servers/start', async (req: Request, res: Response) 
       return;
     }
     const server = await previewManager.startDevServer(command, Number(port), workingDir);
+    try {
+      server.previewPort = await previewProxy.ensureProxy(server.port);
+    } catch {
+      // the list call retries
+    }
     res.json(server);
   } catch (err: any) {
     res.status(400).json({ error: err.message });
@@ -120,7 +142,9 @@ shreyaRouter.post('/preview/servers/stop', async (req: Request, res: Response) =
       res.status(400).json({ error: 'Parameter "serverId" is required' });
       return;
     }
+    const port = previewManager.listDevServers().find((s) => s.id === serverId)?.port;
     await previewManager.stopDevServer(serverId);
+    if (port) previewProxy.closeProxy(port);
     res.json({ success: true, serverId });
   } catch (err: any) {
     res.status(500).json({ error: err.message });

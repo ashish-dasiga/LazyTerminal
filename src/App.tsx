@@ -7,9 +7,7 @@ import { MobileConnectionFlow } from './components/MobileConnectionFlow';
 import { TerminalScreen } from './screens/TerminalScreen';
 import { ExplorerScreen } from './screens/ExplorerScreen';
 import { SourceControlScreen } from './screens/SourceControlScreen';
-import { RunDebugScreen } from './screens/RunDebugScreen';
 import { PreviewScreen } from './screens/PreviewScreen';
-import { SettingsScreen } from './screens/SettingsScreen';
 import { MoreScreen } from './screens/MoreScreen';
 import { LaptopApp } from './screens/LaptopApp';
 import { SimpleDownloadPortal } from './screens/SimpleDownloadPortal';
@@ -17,6 +15,7 @@ import { ReconciliationModal } from './components/ReconciliationModal';
 import { ProjectSwitchDrawer } from './components/ProjectSwitchDrawer';
 import { isDesktopShell } from './utils/platform';
 import { queuePairLink } from './utils/pairingLink';
+import { AddToHomeScreenHint } from './components/AddToHomeScreenHint';
 
 function AppContent() {
   const { 
@@ -74,11 +73,13 @@ function AppContent() {
       case 'git':
         return <SourceControlScreen />;
       case 'run':
-        return <RunDebugScreen />;
+        // Run & Debug and Preview are one screen now: project tasks are its first tab.
+        return <PreviewScreen initialCategory="tasks" />;
       case 'preview':
         return <PreviewScreen />;
       case 'settings':
-        return <SettingsScreen />;
+        // Settings now live on the More screen.
+        return <MoreScreen onSwitchToTerminal={() => {}} />;
       case 'more':
         return <MoreScreen onSwitchToTerminal={() => {}} />;
       default:
@@ -117,6 +118,8 @@ function AppContent() {
             </div>
           ) : (
             <div className="w-full max-w-[430px] md:h-[860px] md:max-h-[96vh] h-[100dvh] bg-[#121419] md:rounded-2xl md:border border-[#272a33] shadow-xl flex flex-col overflow-hidden relative">
+              <AddToHomeScreenHint />
+
               {connectionStep === 'connected' && (
                 <DevicePresenceBar
                   onOpenProjectDrawer={() => setIsWorkspacePickerOpen(true)}

@@ -1,4 +1,6 @@
 import path from 'path';
+import fs from 'fs';
+import { deleteConversation, getConversation, listConversations } from './aiConversations';
 import express, { Request, Response, NextFunction, Router } from 'express';
 import os from 'os';
 import { HostConfig, loadHostConfig } from './config';
@@ -27,11 +29,22 @@ import {
   loadGithubToken,
   MissingDeleteScopeError,
   signInWithLocalGithub,
+  startGithubDeviceLogin,
+  getGithubDeviceLogin,
+  cancelGithubDeviceLogin,
 } from './githubConnector';
 import { validateSafePath } from '../server/fsSecurity';
 import { fsRouter } from '../server/fsRoutes';
 import { gitRouter } from '../server/gitRoutes';
 import { shreyaRouter } from '../server/shreyaRouter';
+import { previewProxy } from './previewProxy';
+import { localCors } from './originGuard';
+import {
+  DEFAULT_CLAUDE_ALLOWED_TOOLS,
+  grantToolsOnce,
+  readAiPermissionSettings,
+  updateAiPermissionSettings,
+} from './aiPermissions';
 import { createWorkspaceRouter } from './workspaceRoutes';
 
 export interface HostCompanionContext {
@@ -53,6 +66,30 @@ export function isLoopbackAddress(ip: string | undefined): boolean {
   );
 }
 
+const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
+
+/**
+ * True only for the PC user's own app: a loopback connection whose Host header names loopback
+ * (blocks DNS rebinding) and that is not a cross-site browser request (blocks any web page open on
+ * the PC from reading the pairing code or controlling the host). Same-origin pages and non-browser
+ * callers (no Origin header) pass; extra dev origins can be listed in LAZY_TERMINAL_TRUSTED_ORIGINS.
+ */
+export function isTrustedLocalRequest(req: Request): boolean {
+  if (!isLoopbackAddress(req.ip || req.socket?.remoteAddress)) return false;
+  const hostHeader = String(req.headers.host || '');
+  const hostname = hostHeader.startsWith('[') ? hostHeader.slice(0, hostHeader.indexOf(']') + 1) : hostHeader.split(':')[0];
+  if (!LOOPBACK_HOSTNAMES.has(hostname.toLowerCase()) && !hostname.startsWith('127.')) return false;
+  const origin = req.headers.origin;
+  if (!origin) {
+    // Browsers send Sec-Fetch-Site on every request; a cross-site one without Origin is still refused.
+    const site = String(req.headers['sec-fetch-site'] || '');
+    return !site || site === 'same-origin' || site === 'none';
+  }
+  if (origin === `http://${hostHeader}` || origin === `https://${hostHeader}`) return true;
+  const extra = (process.env.LAZY_TERMINAL_TRUSTED_ORIGINS || '').split(',').map((o) => o.trim()).filter(Boolean);
+  return extra.includes(origin);
+}
+
 export function extractSessionToken(req: Request): string | undefined {
   const authHeader = req.headers.authorization;
   if (typeof authHeader === 'string' && authHeader.trim().length > 0) {
@@ -71,9 +108,18 @@ export function extractSessionToken(req: Request): string | undefined {
   return undefined;
 }
 
+/** The PC app's own data folder (same place as github.json and ai-permissions.json). */
+function appDataDir(): string {
+  if (process.env.LAZY_TERMINAL_DATA_DIR) return process.env.LAZY_TERMINAL_DATA_DIR;
+  if (process.platform === 'win32') {
+    return path.join(process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming'), 'LazyTerminal');
+  }
+  return path.join(os.homedir(), '.config', 'lazy-terminal');
+}
+
 export function createHostCompanion(
   customConfig?: Partial<HostConfig>,
-  options?: { silentLogger?: boolean; nowFn?: () => number }
+  options?: { silentLogger?: boolean; nowFn?: () => number; rememberPhones?: boolean }
 ): HostCompanionContext {
   const baseConfig = loadHostConfig();
   const config: HostConfig = {
@@ -87,7 +133,11 @@ export function createHostCompanion(
   // Fixed at startup so opening a project doesn't make the next clone land inside that project.
   const githubCloneHome = path.join(config.defaultWorkspaceRoot, 'GitHub');
   const logger = createHostLogger({ silent: options?.silentLogger });
-  const pairing = new PairingManager(config, logger, { nowFn: options?.nowFn });
+  const pairing = new PairingManager(config, logger, {
+    nowFn: options?.nowFn,
+    // The real PC app remembers paired phones, so a PC restart or a Wi-Fi drop doesn't need a new QR scan.
+    rememberedPhonesFile: options?.rememberPhones ? path.join(appDataDir(), 'paired-phones.json') : undefined,
+  });
   loadStoredApiKeys();
   loadGithubToken();
   const terminal = new TerminalSessionManager(config, logger);
@@ -95,23 +145,8 @@ export function createHostCompanion(
   const router = express.Router();
   router.use(express.json({ limit: '10mb' }));
 
-  // Local CORS support for frontend dev server, LAN browsers, and Capacitor WebView
-  router.use((req: Request, res: Response, next: NextFunction) => {
-    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-    res.setHeader(
-      'Access-Control-Allow-Headers',
-      'Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Session-Token'
-    );
-    res.setHeader(
-      'Access-Control-Allow-Methods',
-      'GET, POST, PUT, DELETE, OPTIONS'
-    );
-    if (req.method === 'OPTIONS') {
-      res.status(204).end();
-      return;
-    }
-    next();
-  });
+  // Only the app and pages on this PC may call the API (see originGuard).
+  router.use(localCors);
 
   const requireSessionAuth = (req: Request, res: Response, next: NextFunction) => {
     if (pairing.getServerStatus() !== 'running') {
@@ -141,6 +176,8 @@ export function createHostCompanion(
       return;
     }
 
+    // Devices that are paired may open the PC's web previews (see previewProxy).
+    previewProxy.allowAddress(req.socket.remoteAddress);
     next();
   };
 
@@ -152,7 +189,7 @@ export function createHostCompanion(
     const token = extractSessionToken(req);
     if (
       pairing.validateSessionToken(token) ||
-      isLoopbackAddress(req.ip || req.socket?.remoteAddress)
+      isTrustedLocalRequest(req)
     ) {
       next();
       return;
@@ -270,7 +307,7 @@ export function createHostCompanion(
   // 3. Mobile Pairing & Session Handshake
   // Full PC dashboard data (pairing code, QR payload, addresses, phone state). PC only.
   router.get('/host/dashboard', (req: Request, res: Response) => {
-    if (!isLoopbackAddress(req.ip || req.socket?.remoteAddress)) {
+    if (!isTrustedLocalRequest(req)) {
       res.status(403).json({
         error: { code: 'LOCAL_ONLY', message: 'The host dashboard is only available on the PC itself.', retryable: false },
       });
@@ -281,12 +318,14 @@ export function createHostCompanion(
 
   // Disconnect one phone from the PC screen.
   router.post('/host/phones/:id/disconnect', (req: Request, res: Response) => {
-    if (!isLoopbackAddress(req.ip || req.socket?.remoteAddress)) {
+    if (!isTrustedLocalRequest(req)) {
       res.status(403).json({
         error: { code: 'LOCAL_ONLY', message: 'Only the PC itself can disconnect phones.', retryable: false },
       });
       return;
     }
+    // A disconnected phone must pair again before it can open previews too.
+    previewProxy.revokeAll();
     res.status(200).json({ disconnected: pairing.disconnectPhoneById(String(req.params.id)) });
   });
 
@@ -376,7 +415,7 @@ export function createHostCompanion(
     '/host/status',
     requireSessionAuth,
     (req: Request, res: Response) => {
-      const isLocal = isLoopbackAddress(req.ip || req.socket?.remoteAddress);
+      const isLocal = isTrustedLocalRequest(req);
       res.status(200).json({
         ...pairing.getHostDeviceInfo({ includePairingToken: isLocal }),
         activeWorkspaceRoot: config.defaultWorkspaceRoot,
@@ -485,6 +524,119 @@ export function createHostCompanion(
     handleExecuteCommand
   );
   router.post('/pty/execute', requireSessionAuth, handleExecuteCommand);
+
+  // Claude Code tool approvals from the phone (see aiPermissions.ts).
+  /**
+   * Attachments for AI sessions: the phone uploads a photo or file (raw body), and the PC keeps it in
+   * <session folder>/.lazyterminal/attachments so the agent can read it. The folder ignores itself in git.
+   */
+  router.post(
+    '/ai/attachments',
+    requireSessionAuth,
+    express.raw({ type: () => true, limit: '50mb' }),
+    (req: Request, res: Response) => {
+      const sessionId = String(req.query.sessionId || '');
+      const session = terminal.getSession(sessionId);
+      const rawName = String(req.query.name || 'attachment');
+      const safeName =
+        path.basename(rawName).replace(/[^\w.\- ()]+/g, '_').replace(/^\.+/, '').slice(0, 120) || 'attachment';
+      if (!session?.workingDir) {
+        res.status(404).json({ error: { code: 'SESSION_NOT_FOUND', message: 'Open an AI session first.', retryable: false } });
+        return;
+      }
+      const body = req.body;
+      if (!Buffer.isBuffer(body) || body.length === 0) {
+        res.status(400).json({ error: { code: 'EMPTY_FILE', message: 'The file was empty.', retryable: false } });
+        return;
+      }
+      try {
+        const baseDir = path.join(session.workingDir, '.lazyterminal');
+        const dir = path.join(baseDir, 'attachments');
+        fs.mkdirSync(dir, { recursive: true });
+        const ignore = path.join(baseDir, '.gitignore');
+        if (!fs.existsSync(ignore)) fs.writeFileSync(ignore, '*\n');
+        const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+        const target = path.join(dir, `${stamp}-${safeName}`);
+        fs.writeFileSync(target, body);
+        res.status(201).json({ path: target, name: safeName, size: body.length });
+      } catch (err) {
+        res.status(500).json({
+          error: { code: 'SAVE_FAILED', message: `Could not save the file on the PC: ${(err as Error).message}`, retryable: true },
+        });
+      }
+    },
+  );
+
+  // AI chat history (kept on this PC only): list, read, forget, and continue a conversation.
+  router.get('/ai/conversations', requireSessionAuth, (req: Request, res: Response) => {
+    const provider = typeof req.query.provider === 'string' ? req.query.provider : undefined;
+    res.status(200).json({ conversations: listConversations(provider) });
+  });
+  router.get('/ai/conversations/:id', requireSessionAuth, (req: Request, res: Response) => {
+    const conv = getConversation(String(req.params.id));
+    if (!conv) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Conversation not found.', retryable: false } });
+      return;
+    }
+    res.status(200).json(conv);
+  });
+  router.delete('/ai/conversations/:id', requireSessionAuth, (req: Request, res: Response) => {
+    res.status(200).json({ deleted: deleteConversation(String(req.params.id)) });
+  });
+  router.post('/pty/sessions/:id/resume', requireSessionAuth, (req: Request, res: Response) => {
+    const result = terminal.resumeConversation(String(req.params.id), String(req.body?.conversationId || ''));
+    if (!result.ok) {
+      res.status(result.status).json({ error: { code: 'RESUME_FAILED', message: result.error, retryable: false } });
+      return;
+    }
+    res.status(200).json(result);
+  });
+
+  router.get('/ai/permissions', requireSessionAuth, (_req: Request, res: Response) => {
+    res.status(200).json({ ...readAiPermissionSettings(), defaultAllowedTools: DEFAULT_CLAUDE_ALLOWED_TOOLS });
+  });
+  router.post('/ai/permissions', requireSessionAuth, (req: Request, res: Response) => {
+    const tools: string[] = Array.isArray(req.body?.tools) ? req.body.tools.map(String).slice(0, 20) : [];
+    const scope = req.body?.scope;
+    if (scope === 'once') {
+      grantToolsOnce(tools);
+      res.status(200).json({ ...readAiPermissionSettings(), defaultAllowedTools: DEFAULT_CLAUDE_ALLOWED_TOOLS });
+      return;
+    }
+    try {
+      const next = updateAiPermissionSettings({
+        claudeMode: req.body?.claudeMode,
+        allowTools: scope === 'always' ? tools : undefined,
+        removeTools: Array.isArray(req.body?.removeTools) ? req.body.removeTools.map(String) : undefined,
+      });
+      res.status(200).json({ ...next, defaultAllowedTools: DEFAULT_CLAUDE_ALLOWED_TOOLS });
+    } catch (err) {
+      res.status(500).json({
+        error: { code: 'SAVE_FAILED', message: err instanceof Error ? err.message : String(err), retryable: true },
+      });
+    }
+  });
+
+  // Explorer and terminal share one folder: the phone moves the shell here without echoing a cd.
+  router.post('/pty/sessions/:id/cwd', requireSessionAuth, (req: Request, res: Response) => {
+    const result = terminal.setWorkingDir(String(req.params.id), String(req.body?.workingDir || ''));
+    if (!result.ok) {
+      res.status(result.status).json({
+        error: { code: result.status === 409 ? 'SESSION_BUSY' : 'PATH_NOT_ALLOWED', message: result.error, retryable: false },
+      });
+      return;
+    }
+    res.status(200).json({ sessionId: req.params.id, workingDir: result.workingDir });
+  });
+
+  router.post('/pty/sessions/:id/complete', requireSessionAuth, (req: Request, res: Response) => {
+    const line = String(req.body?.line ?? '');
+    if (line.length > 4000) {
+      res.status(400).json({ error: { code: 'LINE_TOO_LONG', message: 'Line is too long.', retryable: false } });
+      return;
+    }
+    res.status(200).json(terminal.completeLine(String(req.params.id), line));
+  });
 
   router.post(
     '/pty/sessions/:id/signal',
@@ -643,6 +795,18 @@ export function createHostCompanion(
     }
   });
 
+  // Sign in (or allow deleting repositories) with a one-time GitHub code, entered on the phone.
+  router.post('/github/device-login', requireSessionAuth, (req: Request, res: Response) => {
+    res.json(startGithubDeviceLogin({ deleteRepos: req.body?.deleteRepos !== false }));
+  });
+  router.get('/github/device-login', requireSessionAuth, (_req: Request, res: Response) => {
+    res.json(getGithubDeviceLogin() || { state: 'none' });
+  });
+  router.delete('/github/device-login', requireSessionAuth, (_req: Request, res: Response) => {
+    cancelGithubDeviceLogin();
+    res.json({ state: 'none' });
+  });
+
   router.get('/github/repos', requireSessionAuth, async (_req: Request, res: Response) => {
     try {
       res.json({ repos: await listGithubRepos() });
@@ -742,6 +906,7 @@ export function createHostCompanion(
     terminal,
     router,
     shutdown: () => {
+      pairing.flushRememberedPhones();
       cancelAllLogins();
       terminal.shutdownAll();
     },

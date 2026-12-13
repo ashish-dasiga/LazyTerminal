@@ -101,6 +101,8 @@ interface RequestOptions {
   retries?: number;
   /** Skip auth header (for pairing/connect endpoints) */
   skipAuth?: boolean;
+  /** Send this file as the raw request body (application/octet-stream) instead of JSON. */
+  rawBody?: Blob;
 }
 
 export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Promise<T> {
@@ -111,7 +113,7 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Pr
   const maxRetries = opts.retries ?? config.maxRetries;
 
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    'Content-Type': opts.rawBody ? 'application/octet-stream' : 'application/json',
     Accept: 'application/json',
   };
 
@@ -122,7 +124,7 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Pr
   const fetchOptions: RequestInit = {
     method,
     headers,
-    body: opts.body != null ? JSON.stringify(opts.body) : undefined,
+    body: opts.rawBody ?? (opts.body != null ? JSON.stringify(opts.body) : undefined),
   };
 
   let lastError: Error | null = null;

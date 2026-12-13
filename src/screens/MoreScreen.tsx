@@ -5,14 +5,17 @@ import {
   Database, 
   Laptop, 
   ChevronRight, 
-  Sliders, 
   Trash2, 
-  Plus, 
   Play,
-  ArrowLeft 
+  ArrowLeft,
+  Type,
+  LogOut,
+  Shield,
+  History,
 } from 'lucide-react';
 import { OfflineQueueScreen } from './OfflineQueueScreen';
 import { CliManagerScreen } from './CliManagerScreen';
+import { AiChatsSheet } from '../components/AiChatsSheet';
 
 interface MoreScreenProps {
   onNavigateSubScreen?: (screen: 'cli_manager' | 'queue' | 'pairing') => void;
@@ -25,24 +28,18 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
     togglePcOnline, 
     intentQueue, 
     setMobileNav,
-    addDraftIntent,
-    reconcileAllIntents,
-    clearIntentQueue
+    clearIntentQueue,
+    fontSize,
+    setFontSize,
+    disconnectMobile,
   } = useRelay();
 
+  const [chatsOpen, setChatsOpen] = useState(false);
   const [activeSubView, setActiveSubView] = useState<'main' | 'queue_detail' | 'cli_catalog'>('main');
-  const [draftCmd, setDraftCmd] = useState('');
 
   const queuedCount = intentQueue.filter(
     (i) => i.status === 'queued' || i.status === 'diverged'
   ).length;
-
-  const handleAddDraft = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!draftCmd.trim()) return;
-    addDraftIntent(draftCmd.trim());
-    setDraftCmd('');
-  };
 
   if (activeSubView === 'queue_detail') {
     return (
@@ -53,7 +50,7 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:text-white bg-[#1c1f26] hover:bg-[#232731] border border-[#2b303b] rounded-md transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Back to More Options</span>
+            <span>Back</span>
           </button>
           <span className="text-xs text-zinc-400 font-medium">Offline Queue</span>
         </div>
@@ -74,9 +71,9 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium text-zinc-300 hover:text-white bg-[#1c1f26] hover:bg-[#232731] border border-[#2b303b] rounded-md transition-colors cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Back to More Options</span>
+            <span>Back</span>
           </button>
-          <span className="text-xs text-zinc-400 font-medium">CLI Tools & Permissions</span>
+          <span className="text-xs text-zinc-400 font-medium">AI tools</span>
         </div>
         <CliManagerScreen onSwitchToTerminal={() => {
           setActiveSubView('main');
@@ -86,180 +83,149 @@ export function MoreScreen({ onSwitchToTerminal }: MoreScreenProps) {
     );
   }
 
+  const row =
+    'w-full px-3 py-3 flex items-center justify-between gap-3 transition-colors text-left cursor-pointer hover:bg-white/[0.03]';
+  const iconBox = 'w-8 h-8 rounded-lg flex items-center justify-center shrink-0';
+
   return (
-    <div className="flex-1 overflow-y-auto p-4 space-y-4 bg-[#121419] text-zinc-100 font-sans">
-      <div>
-        <h2 className="text-sm font-semibold text-zinc-100 tracking-tight">More Options & Offline Engine</h2>
-        <p className="text-xs text-zinc-400 mt-0.5">
-          Offline command queue, CLI tools, and settings
-        </p>
-      </div>
-
-      {/* PC Disconnect / Reconnect Simulation Card */}
-      <div className="p-3.5 bg-[#16181e] border border-[#252831] rounded-lg flex items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="p-2 rounded bg-[#1c1f26] border border-[#2b303b] text-zinc-400">
-            <Laptop className="w-4 h-4" />
-          </div>
-          <div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-semibold text-zinc-100">{device.deviceName}</span>
-              <span className={`text-[10px] font-mono px-1.5 py-0.2 rounded ${
-                device.isOnline ? 'bg-emerald-950/40 text-emerald-300 border border-emerald-800/40' : 'bg-amber-950/40 text-amber-300 border border-amber-800/40'
-              }`}>
-                {device.isOnline ? 'Online' : 'Offline'}
-              </span>
+    <div className="flex-1 overflow-y-auto p-3 space-y-3 bg-[#111318] text-zinc-100 font-sans">
+      {/* PC connection (this used to be split between More and Settings) */}
+      <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] overflow-hidden">
+        <div className="p-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className={`${iconBox} ${device.isOnline ? 'bg-emerald-500/10 text-emerald-300' : 'bg-amber-500/10 text-amber-300'}`}>
+              <Laptop className="w-4 h-4" />
             </div>
-            <div className="text-[11px] text-zinc-500 font-mono mt-0.5">
-              {device.isOnline ? `${device.ip} · ${device.pingMs}ms latency` : 'Commands buffered to local queue'}
+            <div className="min-w-0">
+              <div className="text-[13px] font-semibold text-zinc-100 truncate">{device.deviceName}</div>
+              <div className="text-[11px] text-zinc-500 truncate">
+                {device.isOnline
+                  ? `Connected · ${device.ip}:${device.port} · ${device.pingMs} ms`
+                  : 'Offline · commands you type wait on the phone'}
+              </div>
             </div>
           </div>
+          <button
+            onClick={togglePcOnline}
+            className={`px-3 h-8 text-xs font-medium rounded-lg transition-colors cursor-pointer shrink-0 ${
+              device.isOnline ? 'bg-white/[0.06] hover:bg-white/[0.1] text-zinc-300' : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+            }`}
+            title={device.isOnline ? 'Pause the PC connection and queue actions offline' : 'Try to reach the PC now'}
+          >
+            {device.isOnline ? 'Go offline' : 'Reconnect'}
+          </button>
         </div>
-
         <button
-          onClick={togglePcOnline}
-          className={`px-3 py-1.5 text-xs font-medium rounded-md border transition-colors cursor-pointer ${
-            device.isOnline
-              ? 'bg-[#1c1f26] hover:bg-[#232731] text-amber-300 border-amber-900/50'
-              : 'bg-emerald-950/40 hover:bg-emerald-900/40 text-emerald-200 border-emerald-800/50'
-          }`}
-          title="Pause the PC connection and queue actions offline"
+          onClick={disconnectMobile}
+          className="w-full px-3 py-2.5 flex items-center gap-2 text-xs text-rose-300 hover:bg-rose-500/[0.06] border-t border-white/[0.05] cursor-pointer"
+          data-testid="more-disconnect"
         >
-          {device.isOnline ? 'Go Offline' : 'Reconnect PC'}
+          <LogOut className="w-3.5 h-3.5" /> Disconnect from this PC
         </button>
       </div>
 
-      {/* Offline Mode Quick Drafting Box */}
-      <div className="p-3.5 bg-[#16181e] border border-[#252831] rounded-lg space-y-2.5">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Database className="w-4 h-4 text-zinc-400" />
-            <h3 className="text-xs font-semibold text-zinc-100">Draft Offline Commands & Prompts</h3>
-          </div>
+      {queuedCount > 0 && device.isOnline && (
+        <div className="p-3 rounded-xl bg-emerald-500/[0.07] border border-emerald-500/25 flex items-center justify-between gap-3">
+          <span className="text-xs text-emerald-200">
+            PC is back. {queuedCount} queued command{queuedCount === 1 ? '' : 's'} waiting for you.
+          </span>
           <button
             onClick={() => setActiveSubView('queue_detail')}
-            className="text-[11px] text-blue-400 hover:underline cursor-pointer"
+            className="px-3 h-8 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium rounded-lg cursor-pointer flex items-center gap-1 shrink-0"
           >
-            View Full Queue ({queuedCount})
+            <Play className="w-3 h-3" /> Review
           </button>
         </div>
+      )}
 
-        <p className="text-xs text-zinc-400 leading-relaxed">
-          Draft commands and agent prompts locally while your PC is off. They are queued and stored until connection is restored.
-        </p>
+      <div className="rounded-xl bg-white/[0.03] border border-white/[0.06] divide-y divide-white/[0.05] overflow-hidden">
+        <button onClick={() => setActiveSubView('cli_catalog')} className={row} data-testid="more-ai-tools">
+          <span className="flex items-center gap-3 min-w-0">
+            <span className={`${iconBox} bg-violet-500/10 text-violet-300`}>
+              <Sparkles className="w-4 h-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[13px] font-medium text-zinc-100">AI CLI Tools</span>
+              <span className="block text-[11px] text-zinc-500 truncate">Claude Code, Gemini, Codex, Antigravity: sign in and permissions</span>
+            </span>
+          </span>
+          <ChevronRight className="w-4 h-4 text-zinc-600 shrink-0" />
+        </button>
 
-        <form onSubmit={handleAddDraft} className="flex gap-2">
-          <input
-            type="text"
-            value={draftCmd}
-            onChange={(e) => setDraftCmd(e.target.value)}
-            placeholder="e.g. npm test or git rebase main"
-            className="flex-1 h-9 px-3 bg-[#111318] border border-[#2b303b] focus:border-blue-500 rounded-md text-xs font-mono text-zinc-100 outline-none"
-          />
-          <button
-            type="submit"
-            disabled={!draftCmd.trim()}
-            className="px-3 bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white font-medium text-xs rounded-md flex items-center gap-1 cursor-pointer transition-colors shadow-xs"
-          >
-            <Plus className="w-3.5 h-3.5" /> Queue
-          </button>
-        </form>
+        <button onClick={() => setChatsOpen(true)} className={row} data-testid="more-ai-chats">
+          <span className="flex items-center gap-3 min-w-0">
+            <span className={`${iconBox} bg-blue-500/10 text-blue-300`}>
+              <History className="w-4 h-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="block text-[13px] font-medium text-zinc-100">AI chats</span>
+              <span className="block text-[11px] text-zinc-500 truncate">Continue a past conversation with any AI tool</span>
+            </span>
+          </span>
+          <ChevronRight className="w-4 h-4 text-zinc-600 shrink-0" />
+        </button>
 
-        {queuedCount > 0 && device.isOnline && (
-          <div className="pt-2 border-t border-[#242732] flex items-center justify-between">
-            <span className="text-[11px] text-emerald-400 font-mono">PC is back online!</span>
-            <button
-              onClick={() => reconcileAllIntents(true)}
-              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-medium rounded-md cursor-pointer flex items-center gap-1"
-            >
-              <Play className="w-3 h-3 text-white" /> Execute Queue Now
-            </button>
+        <button onClick={() => setActiveSubView('queue_detail')} className={row}>
+          <span className="flex items-center gap-3 min-w-0">
+            <span className={`${iconBox} bg-sky-500/10 text-sky-300`}>
+              <Database className="w-4 h-4" />
+            </span>
+            <span className="min-w-0">
+              <span className="flex items-center gap-2 text-[13px] font-medium text-zinc-100">
+                Offline queue
+                {queuedCount > 0 && (
+                  <span className="text-[10px] font-mono px-1.5 rounded-full bg-amber-500/20 text-amber-300">{queuedCount}</span>
+                )}
+              </span>
+              <span className="block text-[11px] text-zinc-500 truncate">Commands typed while the PC was offline</span>
+            </span>
+          </span>
+          <ChevronRight className="w-4 h-4 text-zinc-600 shrink-0" />
+        </button>
+
+        <div className="px-3 py-3 flex items-center justify-between gap-3">
+          <span className="flex items-center gap-3 min-w-0">
+            <span className={`${iconBox} bg-white/[0.06] text-zinc-300`}>
+              <Type className="w-4 h-4" />
+            </span>
+            <span className="text-[13px] font-medium text-zinc-100">Text size</span>
+          </span>
+          <div className="flex items-center gap-1 font-mono" data-testid="more-font-size">
+            {[11, 13, 15].map((size) => (
+              <button
+                key={size}
+                onClick={() => setFontSize(size)}
+                className={`w-9 h-7 rounded-md text-[11px] cursor-pointer transition-colors ${
+                  fontSize === size ? 'bg-blue-600 text-white' : 'bg-white/[0.05] text-zinc-400 hover:text-zinc-200'
+                }`}
+                title={`${size}px`}
+              >
+                {size === 11 ? 'S' : size === 13 ? 'M' : 'L'}
+              </button>
+            ))}
           </div>
+        </div>
+
+        {queuedCount > 0 && (
+          <button onClick={clearIntentQueue} className={row}>
+            <span className="flex items-center gap-3 min-w-0">
+              <span className={`${iconBox} bg-rose-500/10 text-rose-300`}>
+                <Trash2 className="w-4 h-4" />
+              </span>
+              <span className="min-w-0">
+                <span className="block text-[13px] font-medium text-rose-300">Clear offline queue</span>
+                <span className="block text-[11px] text-zinc-500 truncate">Discard {queuedCount} saved command(s)</span>
+              </span>
+            </span>
+          </button>
         )}
       </div>
 
-      {/* Navigation to Detailed Cockpits */}
-      <div className="space-y-1.5">
-        <span className="text-xs font-medium text-zinc-400 px-1">
-          Extended Options
-        </span>
+      {chatsOpen && <AiChatsSheet onClose={() => setChatsOpen(false)} />}
 
-        {/* 1. Open Detailed Offline Queue Screen */}
-        <button
-          onClick={() => setActiveSubView('queue_detail')}
-          className="w-full p-3 bg-[#16181e] hover:bg-[#1e2129] border border-[#252831] rounded-lg flex items-center justify-between transition-colors text-left cursor-pointer"
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-[#1c1f26] text-zinc-400 rounded-md border border-[#2b303b]">
-              <Database className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="text-xs font-semibold text-zinc-100">Offline Queue</span>
-                {queuedCount > 0 && (
-                  <span className="text-[10px] font-mono px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300">
-                    {queuedCount} pending
-                  </span>
-                )}
-              </div>
-              <div className="text-[11px] text-zinc-400">Commands saved on this phone while the PC is offline</div>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-zinc-500" />
-        </button>
-
-        {/* 2. CLI Manager & Catalog */}
-        <button
-          onClick={() => setActiveSubView('cli_catalog')}
-          className="w-full p-3 bg-[#16181e] hover:bg-[#1e2129] border border-[#252831] rounded-lg flex items-center justify-between transition-colors text-left cursor-pointer"
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-[#1c1f26] text-zinc-400 rounded-md border border-[#2b303b]">
-              <Sparkles className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-xs font-semibold text-zinc-100">CLI Tools & Permissions</div>
-              <div className="text-[11px] text-zinc-400">Antigravity, Gemini, Claude Code and Codex: install and sign in</div>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-zinc-500" />
-        </button>
-
-        {/* 3. Navigate to Settings */}
-        <button
-          onClick={() => setMobileNav('settings')}
-          className="w-full p-3 bg-[#16181e] hover:bg-[#1e2129] border border-[#252831] rounded-lg flex items-center justify-between transition-colors text-left cursor-pointer"
-        >
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-[#1c1f26] text-zinc-400 rounded-md border border-[#2b303b]">
-              <Sliders className="w-4 h-4" />
-            </div>
-            <div>
-              <div className="text-xs font-semibold text-zinc-100">App & Terminal Settings</div>
-              <div className="text-[11px] text-zinc-400">Account info, font size, and preferences</div>
-            </div>
-          </div>
-          <ChevronRight className="w-4 h-4 text-zinc-500" />
-        </button>
-
-        {/* 4. Clear Queue option */}
-        {queuedCount > 0 && (
-          <button
-            onClick={clearIntentQueue}
-            className="w-full p-3 bg-[#16181e] hover:bg-rose-950/20 border border-[#252831] rounded-lg flex items-center justify-between transition-colors text-left cursor-pointer text-rose-400"
-          >
-            <div className="flex items-center gap-3">
-              <div className="p-2 bg-rose-950/40 text-rose-400 rounded-md">
-                <Trash2 className="w-4 h-4" />
-              </div>
-              <div>
-                <div className="text-xs font-semibold text-rose-300">Clear Offline Queue</div>
-                <div className="text-[11px] text-zinc-400">Discard all {queuedCount} buffered intent(s)</div>
-              </div>
-            </div>
-            <span className="text-xs font-mono">Reset</span>
-          </button>
-        )}
+      <div className="px-1 flex items-center gap-2 text-[11px] text-zinc-500">
+        <Shield className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+        <span>Local Wi-Fi only. No cloud relay. Only paired phones can send commands.</span>
       </div>
     </div>
   );

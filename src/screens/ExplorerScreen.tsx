@@ -49,10 +49,22 @@ export function ExplorerScreen() {
     fileError,
     clearFileError,
     refreshFiles,
+    explorerSubDir,
+    setExplorerSubDir,
+    activeSession,
+    currentFolder,
   } = useRelay();
+  const normalize = (p: string) => (p || '').replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  const terminalHere =
+    ['powershell', 'cmd', 'bash'].includes(activeSession.type) &&
+    Boolean(activeSession.workingDir) &&
+    normalize(activeSession.workingDir) === normalize(currentFolder);
 
   // Navigation path stack inside current project
-  const [currentDirStack, setCurrentDirStack] = useState<string[]>([]);
+  // The open folder lives in the shared context so the terminal follows it (and vice versa).
+  const currentDirStack = React.useMemo(() => explorerSubDir.split('/').filter(Boolean), [explorerSubDir]);
+  const setCurrentDirStack = (next: string[] | ((prev: string[]) => string[])) =>
+    setExplorerSubDir((typeof next === 'function' ? next(currentDirStack) : next).join('/'));
   const [editingContent, setEditingContent] = useState<string>('');
   const [isEditing, setIsEditing] = useState<boolean>(false);
   const [saveSuccess, setSaveSuccess] = useState<boolean>(false);
@@ -79,16 +91,33 @@ export function ExplorerScreen() {
 
   // Reset directory stack when active workspace changes
   useEffect(() => {
-    setCurrentDirStack([]);
     setActiveFile(null);
   }, [activeProject.id, activeProject.path, setActiveFile]);
 
   // Fetch real directory contents from host when Explorer opens or folder stack changes
   const currentSubDir = currentDirStack.join('/');
   useEffect(() => {
-    if (activeProject.path) {
-      refreshFiles(currentSubDir || undefined).catch(() => {});
-    }
+    if (!activeProject.path) return;
+    let cancelled = false;
+    (async () => {
+      // A folder opened from the terminal can be several levels deep: load each parent first so
+      // the tree has somewhere to put the folder's contents.
+      const segments = currentSubDir ? currentSubDir.split('/') : [];
+      let items = activeProject.files;
+      for (let depth = 0; depth < segments.length; depth++) {
+        if (cancelled) return;
+        const parentSub = segments.slice(0, depth).join('/');
+        const node = items?.find((f) => f.isDir && f.name === segments[depth]);
+        if (!node) await refreshFiles(parentSub || undefined).catch(() => {});
+        items = node?.children || [];
+      }
+      if (!cancelled) await refreshFiles(currentSubDir || undefined).catch(() => {});
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // activeProject.files is read once per folder change on purpose (it changes on every load)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeProject.id, activeProject.path, currentSubDir, refreshFiles]);
 
   // Sync editor content when activeFile changes or unsaved drafts exist
@@ -224,22 +253,20 @@ export function ExplorerScreen() {
 
   return (
     <div className="flex-1 flex flex-col h-full bg-[#121419] text-zinc-100 overflow-hidden font-sans">
-      {/* 1. Header with Breadcrumb and Actions */}
-      <div className="p-3 bg-[#16181e] border-b border-[#252831] flex items-center justify-between shrink-0 gap-2">
-        <div className="flex items-center gap-1.5 min-w-0">
-          {currentDirStack.length > 0 ? (
+      {/* 1. Header: breadcrumb (tap a part to go there), terminal link, actions */}
+      <div className="px-2 pt-2 pb-2 bg-[#13151a] border-b border-white/[0.06] shrink-0 space-y-1.5">
+        <div className="flex items-center gap-1 min-w-0">
+          {currentDirStack.length > 0 && (
             <button
               onClick={handleGoBack}
-              className="p-1 text-zinc-400 hover:text-white rounded hover:bg-[#22252e] cursor-pointer mr-1"
+              className="p-1.5 text-zinc-400 hover:text-white rounded-lg hover:bg-white/[0.06] cursor-pointer shrink-0"
               title="Back to parent folder"
+              aria-label="Back to parent folder"
             >
-              <ChevronLeft className="w-4 h-4 text-blue-400" />
+              <ChevronLeft className="w-4 h-4" />
             </button>
-          ) : (
-            <Folder className="w-4 h-4 text-zinc-400 shrink-0" />
           )}
-
-          <div className="flex items-center gap-1 text-xs font-mono truncate">
+          <div className="flex items-center gap-0.5 text-[13px] min-w-0 overflow-x-auto no-scrollbar flex-1" data-testid="explorer-breadcrumb">
             <button
               type="button"
               onClick={() => {
@@ -249,31 +276,53 @@ export function ExplorerScreen() {
                   setIsWorkspacePickerOpen(true);
                 }
               }}
-              className="text-zinc-300 hover:text-white font-medium truncate cursor-pointer"
-              title={activeProject.path || 'Select Windows workspace folder'}
+              className="px-1.5 py-1 rounded-md hover:bg-white/[0.06] text-zinc-100 font-semibold whitespace-nowrap cursor-pointer"
+              title={activeProject.path || 'Select a folder on the PC'}
             >
               {activeProject.name}
             </button>
             {currentDirStack.map((seg, idx) => (
               <React.Fragment key={idx}>
-                <span className="text-zinc-600">/</span>
-                <span className="text-zinc-200">{seg}</span>
+                <ChevronRight className="w-3 h-3 text-zinc-600 shrink-0" />
+                <button
+                  type="button"
+                  onClick={() => setCurrentDirStack(currentDirStack.slice(0, idx + 1))}
+                  className={`px-1.5 py-1 rounded-md hover:bg-white/[0.06] whitespace-nowrap cursor-pointer ${
+                    idx === currentDirStack.length - 1 ? 'text-zinc-100 font-medium' : 'text-zinc-400'
+                  }`}
+                >
+                  {seg}
+                </button>
               </React.Fragment>
             ))}
           </div>
         </div>
 
-        {/* Action Buttons: Refresh / New File / New Folder */}
-        <div className="flex items-center gap-1.5 shrink-0">
+        <div className="flex items-center gap-1.5 px-1">
+          <button
+            type="button"
+            onClick={() => setMobileNav('terminal')}
+            className={`h-7 px-2.5 rounded-full text-[11px] flex items-center gap-1.5 cursor-pointer transition-colors min-w-0 ${
+              terminalHere ? 'bg-emerald-500/10 text-emerald-300' : 'bg-white/[0.05] text-zinc-400'
+            }`}
+            title={terminalHere ? 'The terminal is in this folder' : 'Open the terminal here'}
+            data-testid="explorer-terminal-link"
+            data-linked={terminalHere ? 'true' : 'false'}
+          >
+            <Terminal className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{terminalHere ? 'Terminal is here' : 'Terminal elsewhere'}</span>
+          </button>
+          <div className="flex-1" />
           <button
             type="button"
             onClick={() => refreshFiles(currentSubDir || undefined)}
             disabled={fileLoading}
             data-testid="explorer-refresh-btn"
-            className="h-7 w-7 bg-[#1c1f26] hover:bg-[#232731] text-zinc-300 border border-[#2b303b] rounded flex items-center justify-center cursor-pointer transition-colors"
-            title="Refresh directory from Windows PC"
+            className="h-8 w-8 rounded-lg hover:bg-white/[0.06] text-zinc-400 flex items-center justify-center cursor-pointer transition-colors"
+            title="Refresh"
+            aria-label="Refresh"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${fileLoading ? 'animate-spin text-blue-400' : 'text-zinc-400'}`} />
+            <RefreshCw className={`w-4 h-4 ${fileLoading ? 'animate-spin text-blue-400' : ''}`} />
           </button>
           <button
             onClick={() => {
@@ -281,22 +330,22 @@ export function ExplorerScreen() {
               setShowNewFileModal(true);
             }}
             data-testid="explorer-new-file-btn"
-            className="h-7 px-2 bg-[#1c1f26] hover:bg-[#232731] text-zinc-200 border border-[#2b303b] rounded text-xs flex items-center gap-1 cursor-pointer transition-colors"
-            title="Create a new code file"
+            className="h-8 w-8 rounded-lg hover:bg-white/[0.06] text-zinc-300 flex items-center justify-center cursor-pointer transition-colors"
+            title="New file"
+            aria-label="New file"
           >
-            <Plus className="w-3.5 h-3.5" />
-            <span className="text-[11px]">File</span>
+            <FilePlus className="w-4 h-4" />
           </button>
           <button
             onClick={() => {
               setFileModal('new_folder');
             }}
             data-testid="explorer-new-folder-btn"
-            className="h-7 px-2 bg-[#1c1f26] hover:bg-[#232731] text-zinc-300 border border-[#2b303b] rounded text-xs flex items-center gap-1 cursor-pointer transition-colors"
-            title="Create a new folder"
+            className="h-8 w-8 rounded-lg hover:bg-white/[0.06] text-zinc-300 flex items-center justify-center cursor-pointer transition-colors"
+            title="New folder"
+            aria-label="New folder"
           >
-            <FolderPlus className="w-3.5 h-3.5 text-zinc-400" />
-            <span className="text-[11px]">Folder</span>
+            <FolderPlus className="w-4 h-4" />
           </button>
         </div>
       </div>
@@ -424,7 +473,7 @@ export function ExplorerScreen() {
           </div>
         ) : (
           /* File & Folder List */
-          <div className="flex-1 overflow-y-auto divide-y divide-[#1e2129]">
+          <div className="flex-1 overflow-y-auto divide-y divide-white/[0.04]">
             {currentItems.length === 0 ? (
               <div
                 className="py-12 text-center text-xs text-zinc-500 font-mono space-y-2"
@@ -447,7 +496,7 @@ export function ExplorerScreen() {
                   <div
                     key={item.path || item.name}
                     data-testid={`explorer-item-${item.name}`}
-                    className="group px-3.5 py-2.5 hover:bg-[#181a21] flex items-center justify-between transition-colors cursor-pointer"
+                    className="group px-4 py-3 hover:bg-white/[0.03] active:bg-white/[0.05] flex items-center justify-between transition-colors cursor-pointer"
                     onClick={() => {
                       if (item.isDir) {
                         handleOpenFolder(item.name);
@@ -458,7 +507,7 @@ export function ExplorerScreen() {
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
                       {item.isDir ? (
-                        <Folder className="w-4 h-4 text-zinc-400 shrink-0" />
+                        <Folder className="w-4 h-4 text-blue-400/80 fill-blue-400/10 shrink-0" />
                       ) : item.name.endsWith('.txt') || item.name.endsWith('.md') ? (
                         <FileText className="w-4 h-4 text-zinc-400 shrink-0" />
                       ) : (
@@ -467,7 +516,7 @@ export function ExplorerScreen() {
 
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-medium text-zinc-200 group-hover:text-white truncate">
+                          <span className="text-[13px] text-zinc-200 group-hover:text-white truncate">
                             {item.name}
                           </span>
 

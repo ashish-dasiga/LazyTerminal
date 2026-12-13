@@ -1,4 +1,6 @@
 import express from 'express';
+import { previewProxy } from './previewProxy';
+import { localCors } from './originGuard';
 import http from 'http';
 import path from 'path';
 import fs from 'fs';
@@ -9,6 +11,7 @@ import { createHostCompanion, HostCompanionContext } from './router';
 import { HostConfig } from './config';
 import { describeClientDevice, getLocalLanIp, refreshDefaultRouteIp } from './pairingManager';
 import { renderPairLandingPage, resolvePairLanding } from './pairLandingPage';
+import { mountPhoneWebApp } from './phoneWebApp';
 
 const currentFilePath = typeof import.meta !== 'undefined' && import.meta.url ? fileURLToPath(import.meta.url) : (typeof __filename !== 'undefined' ? __filename : process.cwd());
 const currentDirPath = typeof __dirname !== 'undefined' ? __dirname : path.dirname(currentFilePath);
@@ -30,26 +33,16 @@ export async function startHostCompanionServer(
      * served to this PC's own window (loopback) only; other devices get no phone web app.
      */
     pcOnly?: boolean;
+    /** Keep paired phones across restarts of the PC app (the real app; tests leave it off). */
+    rememberPhones?: boolean;
   }
 ): Promise<RunningHostServer> {
   const companion = createHostCompanion(customConfig, options);
   const app = express();
   app.use(express.json({ limit: '10mb' }));
 
-  // Permissive CORS for local/LAN/emulator clients; protected routes still require session auth
-  app.use((req, res, next) => {
-    res.setHeader('Access-Control-Allow-Origin', req.headers.origin || '*');
-    res.setHeader(
-      'Access-Control-Allow-Headers',
-      'Origin, X-Requested-With, Content-Type, Accept, Authorization, X-Session-Token'
-    );
-    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, DELETE, OPTIONS');
-    if (req.method === 'OPTIONS') {
-      res.status(204).end();
-      return;
-    }
-    next();
-  });
+  // Only the app and pages on this PC may call the API (see originGuard).
+  app.use(localCors);
 
   app.get('/health', (_req, res) => {
     res.status(200).json({
@@ -95,6 +88,8 @@ export async function startHostCompanionServer(
   const candidateDistPaths = [path.resolve(currentDirPath, '../../dist'), path.resolve(currentDirPath, '../dist'), path.resolve(currentDirPath, 'dist'), path.resolve(process.cwd(), 'dist'), path.join((process as any).resourcesPath || '', 'app', 'dist')];
   const distPath = candidateDistPaths.find((p) => p && fs.existsSync(p)) || path.resolve(currentDirPath, '../../dist');
   if (fs.existsSync(distPath)) {
+    // iPhone and other phones without the Android app open the phone web app at /phone/.
+    mountPhoneWebApp(app, distPath);
     if (options?.pcOnly) {
       app.use((req, res, next) => {
         const ip = (req.ip || req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
@@ -105,7 +100,7 @@ export async function startHostCompanionServer(
         res
           .status(404)
           .type('text/plain')
-          .send('Lazy Terminal PC host. Use the Lazy Terminal Android app to connect to this PC.');
+          .send('Lazy Terminal PC host. Use the Lazy Terminal Android app, or open /phone/ on an iPhone, to connect to this PC.');
       });
     }
     app.use(express.static(distPath));
@@ -130,6 +125,7 @@ export async function startHostCompanionServer(
         // The dashboard, QR code and connection URL must show the port actually bound
         // (port 0 / an override can differ from the configured one).
         companion.config.hostPort = boundPort;
+        previewProxy.configure(companion.config.hostBind);
 
         // Pick the address on the real Wi-Fi/Ethernet adapter for the QR code; re-check now and
         // then because laptops change networks.
@@ -158,6 +154,7 @@ export async function startHostCompanionServer(
           close: () =>
             new Promise<void>((resClose) => {
               companion.shutdown();
+              previewProxy.closeAll();
               server.close(() => resClose());
               // Drop lingering SSE/keep-alive sockets so shutdown never hangs on connected clients
               server.closeAllConnections?.();
@@ -185,7 +182,7 @@ const isDirectRun =
   );
 
 if (isDirectRun) {
-  startHostCompanionServer().catch((err) => {
+  startHostCompanionServer(undefined, { rememberPhones: process.env.LAZY_TERMINAL_REMEMBER_PHONES !== '0' }).catch((err) => {
     console.error('Failed to start Windows PC Companion:', err);
     process.exit(1);
   });

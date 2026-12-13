@@ -15,6 +15,71 @@ export interface ActiveServerEntry {
   startedAt: string;
 }
 
+/** Ports web dev servers usually use; checked on the PC so servers started from the terminal show up too. */
+export const COMMON_DEV_PORTS = [3000, 3001, 4173, 4200, 5000, 5173, 5174, 5500, 8000, 8008, 8080, 8081, 8888, 9000];
+
+function frameworkFor(command: string, port: number): string {
+  const c = command.toLowerCase();
+  if (c.includes('vite') || port === 5173 || port === 5174 || port === 4173) return 'Vite';
+  if (c.includes('next')) return 'Next.js';
+  if (c.includes('ng ') || port === 4200) return 'Angular';
+  if (c.includes('http.server') || c.includes('python')) return 'Python';
+  if (c.includes('flask') || port === 5000) return 'Flask / web server';
+  if (port === 5500) return 'Live Server';
+  return 'Web server';
+}
+
+/**
+ * The real Python on this PC. On Windows, "python" may be the Microsoft Store placeholder in
+ * WindowsApps, which opens the Store instead of running anything, so skip it and prefer the
+ * py launcher.
+ */
+/** Real python.exe and py.exe on PATH, skipping the Microsoft Store placeholder (Windows). */
+export function findWindowsPython(): { pythonExe: string | null; py: string | null } {
+  const pathDirs = (process.env.PATH || process.env.Path || '').split(path.delimiter).filter(Boolean);
+  const find = (names: string[]) => {
+    for (const dir of pathDirs) {
+      if (/\\WindowsApps\\?$/i.test(dir)) continue;
+      for (const n of names) {
+        const full = path.join(dir, n);
+        try {
+          if (fs.statSync(full).isFile()) return full;
+        } catch {
+          // not here
+        }
+      }
+    }
+    return null;
+  };
+  return { pythonExe: find(['python.exe', 'python3.exe']), py: find(['py.exe']) };
+}
+
+export function resolvePythonCommand(): { command: string; prefixArgs: string[] } | null {
+  const pathDirs = (process.env.PATH || process.env.Path || '').split(path.delimiter).filter(Boolean);
+  const find = (names: string[]) => {
+    for (const dir of pathDirs) {
+      if (process.platform === 'win32' && /\\WindowsApps\\?$/i.test(dir)) continue;
+      for (const n of names) {
+        const full = path.join(dir, n);
+        try {
+          if (fs.statSync(full).isFile()) return full;
+        } catch {
+          // not here
+        }
+      }
+    }
+    return null;
+  };
+  if (process.platform === 'win32') {
+    const py = find(['py.exe']);
+    if (py) return { command: py, prefixArgs: ['-3'] };
+    const python = find(['python.exe', 'python3.exe']);
+    return python ? { command: python, prefixArgs: [] } : null;
+  }
+  const python = find(['python3', 'python']);
+  return python ? { command: python, prefixArgs: [] } : null;
+}
+
 /**
  * Splits a command string into executable + arguments while preserving quoted strings
  * so `shell: true` is never needed (preventing DEP0190 and command injection).
@@ -99,6 +164,66 @@ class PreviewManager {
   }
 
   /**
+   * Servers started here plus any web server already listening on a common dev port on the PC
+   * (for example `npm run dev` typed in the terminal). Status reflects whether the port answers.
+   */
+  public async scanDevServers(): Promise<DevServer[]> {
+    const { probeLocalPort } = await import('../host/previewProxy');
+    const tracked = Array.from(this.activeServers.values());
+    await Promise.all(
+      tracked.map(async (entry) => {
+        if (entry.server.status === 'idle' && !entry.process) return;
+        const up = await probeLocalPort(entry.server.port);
+        if (up) entry.server.status = 'active';
+        else if (entry.server.status === 'active' && entry.server.detected) entry.server.status = 'idle';
+      }),
+    );
+    // Detected servers that went away disappear from the list.
+    for (const entry of tracked) {
+      if (entry.server.detected && entry.server.status === 'idle') this.activeServers.delete(entry.server.id);
+    }
+    const trackedPorts = new Set(Array.from(this.activeServers.values()).map((e) => e.server.port));
+    const probes = await Promise.all(
+      COMMON_DEV_PORTS.filter((p) => !trackedPorts.has(p)).map(async (port) => ({ port, up: await probeLocalPort(port, 250) })),
+    );
+    const hostPort = Number(process.env.LAZY_TERMINAL_PORT || 9871);
+    for (const { port, up } of probes) {
+      if (!up || port === hostPort) continue;
+      const id = `srv-${port}`;
+      this.activeServers.set(id, {
+        server: {
+          id,
+          port,
+          url: `http://localhost:${port}`,
+          name: `localhost:${port}`,
+          framework: frameworkFor('', port),
+          status: 'active',
+          tunnelLatencyMs: 0,
+          route: '/',
+          detected: true,
+        },
+        startedAt: new Date().toISOString(),
+      });
+    }
+    return this.listDevServers().sort((a, b) => a.port - b.port);
+  }
+
+  /** Wait until something answers on the port (dev servers take a few seconds to start). */
+  private async waitForPort(serverId: string, port: number, timeoutMs: number): Promise<void> {
+    const { probeLocalPort } = await import('../host/previewProxy');
+    const started = Date.now();
+    while (Date.now() - started < timeoutMs) {
+      const entry = this.activeServers.get(serverId);
+      if (!entry || entry.server.status === 'idle') return;
+      if (await probeLocalPort(port)) {
+        entry.server.status = 'active';
+        return;
+      }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+  }
+
+  /**
    * Starts or registers a development HTTP server safely without shell:true deprecation warnings.
    */
   public async startDevServer(
@@ -136,11 +261,13 @@ class PreviewManager {
       id: serverId,
       port,
       url: `http://${lanIp}:${port}`,
-      name: `Dev Server (:${port})`,
-      framework: command.includes('vite') ? 'Vite Dev Server' : 'Local Web Server',
+      name: `localhost:${port}`,
+      framework: frameworkFor(command, port),
       status: portOccupied ? 'active' : 'restarting',
-      tunnelLatencyMs: 14,
+      tunnelLatencyMs: 0,
       route: '/',
+      command: command.trim(),
+      logs: [],
     };
 
     if (portOccupied) {
@@ -157,43 +284,76 @@ class PreviewManager {
     const cmdLower = mainCmd.toLowerCase();
     const isBatchCmd =
       isWindows &&
-      (cmdLower === 'npm' || cmdLower === 'npx' || cmdLower.endsWith('.cmd') || cmdLower.endsWith('.bat'));
+      (['npm', 'npx', 'pnpm', 'yarn', 'bun'].includes(cmdLower) || cmdLower.endsWith('.cmd') || cmdLower.endsWith('.bat'));
 
-    const spawnBin = isBatchCmd ? 'cmd.exe' : mainCmd;
-    const spawnArgs = isBatchCmd ? ['/d', '/s', '/c', mainCmd, ...args] : args;
+    // python/python3 on Windows: use the real interpreter, never the Microsoft Store placeholder.
+    let spawnBin = isBatchCmd ? 'cmd.exe' : mainCmd;
+    let spawnArgs = isBatchCmd ? ['/d', '/s', '/c', mainCmd, ...args] : args;
+    if (/^python3?(\.exe)?$/i.test(mainCmd) || /^py(\.exe)?$/i.test(mainCmd)) {
+      const py = resolvePythonCommand();
+      if (!py) {
+        throw new Error('Python is not installed on the PC. Install it from python.org (free), then try again.');
+      }
+      spawnBin = py.command;
+      spawnArgs = /^py(\.exe)?$/i.test(mainCmd) ? args : [...py.prefixArgs, ...args];
+      // http.server listens on every network by default, which makes Windows Firewall ask for
+      // permission. The phone goes through the PC app's preview proxy, so localhost is enough.
+      if (args.includes('http.server') && !args.includes('--bind') && !args.includes('-b')) {
+        spawnArgs = [...spawnArgs, '--bind', '127.0.0.1'];
+      }
+    }
+
+    const pushLog = (chunk: Buffer | string) => {
+      const lines = String(chunk)
+        .replace(/\x1b\[[0-9;]*[A-Za-z]/g, '')
+        .split(/\r?\n/)
+        .map((l) => l.trimEnd())
+        .filter((l) => l.trim());
+      devServer.logs = [...(devServer.logs || []), ...lines].slice(-40);
+    };
 
     try {
       const proc = spawn(spawnBin, spawnArgs, {
         cwd: resolvedDir,
         shell: false,
-        env: { ...process.env, PORT: port.toString() },
+        // HOST/BROWSER: keep the server on localhost (no firewall prompt) and don't open a browser on the PC.
+        env: { ...process.env, PORT: port.toString(), BROWSER: 'none', FORCE_COLOR: '0' },
         windowsHide: true,
+        stdio: ['ignore', 'pipe', 'pipe'],
       });
+      proc.stdout?.on('data', pushLog);
+      proc.stderr?.on('data', pushLog);
 
-      proc.on('close', () => {
+      proc.on('close', (code) => {
         const item = this.activeServers.get(serverId);
         if (item) {
           item.server.status = 'idle';
+          item.process = undefined;
+          pushLog(`[exited with code ${code ?? '?'}]`);
         }
       });
 
-      proc.on('error', () => {
+      proc.on('error', (err) => {
         const item = this.activeServers.get(serverId);
         if (item) {
           item.server.status = 'idle';
+          item.process = undefined;
+          pushLog(`[could not start: ${err.message}]`);
         }
       });
 
-      devServer.status = 'active';
+      devServer.status = 'restarting';
       this.activeServers.set(serverId, {
         server: devServer,
         process: proc,
         startedAt: new Date().toISOString(),
       });
+      void this.waitForPort(serverId, port, 90_000);
 
       return devServer;
-    } catch {
+    } catch (err) {
       devServer.status = 'idle';
+      pushLog(`[could not start: ${err instanceof Error ? err.message : String(err)}]`);
       this.activeServers.set(serverId, {
         server: devServer,
         startedAt: new Date().toISOString(),
@@ -232,8 +392,21 @@ class PreviewManager {
       if (scriptPath.startsWith('-c ')) {
         args = ['-c', scriptPath.slice(3).replace(/^["']|["']$/g, '')];
       }
-      const { stdout, stderr } = await execFileAsync('python', args, {
-        timeout: 10000,
+      const py = resolvePythonCommand();
+      if (!py) {
+        return {
+          scriptPath,
+          exitCode: 127,
+          stdout: '',
+          stderr: 'Python is not installed on the PC. Install it from https://www.python.org/downloads/ (free), then run again.',
+          executionTimeMs: Date.now() - startTime,
+        };
+      }
+      const scriptDir = args[0] !== '-c' && fs.existsSync(scriptPath) ? path.dirname(scriptPath) : undefined;
+      const { stdout, stderr } = await execFileAsync(py.command, [...py.prefixArgs, ...args], {
+        cwd: scriptDir,
+        env: { ...process.env, PYTHONIOENCODING: 'utf-8', PYTHONUTF8: '1' },
+        timeout: 30000,
         windowsHide: true,
         maxBuffer: 1024 * 1024,
       });

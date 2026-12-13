@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import dgram from 'dgram';
 import os from 'os';
 import {
@@ -40,6 +42,8 @@ export const PHONE_LIVE_WINDOW_MS = Number(process.env.LAZY_TERMINAL_PHONE_TIMEO
 export const CONNECT_ATTEMPT_WINDOW_MS = 20_000;
 /** Paired tokens that have not been used for this long are forgotten. */
 const SESSION_IDLE_EXPIRY_MS = 12 * 60 * 60 * 1000;
+/** A remembered phone stays paired this long without being used. */
+const REMEMBERED_PHONE_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type PhoneConnectionState = 'disconnected' | 'connecting' | 'connected';
 
@@ -220,18 +224,88 @@ export class PairingManager {
   private totalIntentsProcessed: number = 0;
   private readonly ed25519Fingerprint: string;
 
+  private readonly rememberedPhonesFile?: string;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
+
   constructor(
     config: HostConfig,
     logger: HostLogger,
-    options?: { nowFn?: () => number }
+    options?: { nowFn?: () => number; rememberedPhonesFile?: string }
   ) {
     this.config = config;
     this.logger = logger;
     this.nowFn = options?.nowFn || (() => Date.now());
     this.ed25519Fingerprint = generateEd25519Fingerprint();
+    this.rememberedPhonesFile = options?.rememberedPhonesFile;
+    this.loadRememberedPhones();
 
     // Generate a fresh cryptographically secure secret on service startup
     this.rotatePairingKey('service_startup');
+  }
+
+  /**
+   * Paired phones survive a restart of the PC app (or of the PC): the phone keeps its token and
+   * reconnects by itself when the PC is back. Stored in the user's own app-data folder; a phone
+   * that isn't used for REMEMBERED_PHONE_DAYS, or is disconnected on the PC, is forgotten.
+   */
+  private loadRememberedPhones(): void {
+    if (!this.rememberedPhonesFile) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.rememberedPhonesFile, 'utf8'));
+      const now = this.nowFn();
+      for (const rec of Array.isArray(raw?.phones) ? raw.phones : []) {
+        if (typeof rec?.sessionToken !== 'string' || !/^lt_sess_[0-9a-f]{64}$/.test(rec.sessionToken)) continue;
+        const lastUsed = Number(rec.lastUsedAt || rec.createdAt || 0);
+        if (now - lastUsed > REMEMBERED_PHONE_MS) continue;
+        this.activeSessions.set(rec.sessionToken, {
+          sessionToken: rec.sessionToken,
+          mobileDeviceId: 'android-client',
+          deviceLabel: String(rec.deviceLabel || 'Phone').slice(0, 80),
+          createdAt: Number(rec.createdAt) || now,
+          lastSeenAt: 0,
+          lastUsedAt: lastUsed,
+        });
+      }
+    } catch {
+      // no remembered phones yet
+    }
+  }
+
+  /** Write the remembered phones now (on shutdown, so a quick quit doesn't lose a new pairing). */
+  public flushRememberedPhones(): void {
+    if (!this.rememberedPhonesFile) return;
+    if (this.persistTimer) {
+      clearTimeout(this.persistTimer);
+      this.persistTimer = null;
+    }
+    this.writeRememberedPhones();
+  }
+
+  private persistRememberedPhones(): void {
+    if (!this.rememberedPhonesFile || this.persistTimer) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.writeRememberedPhones();
+    }, 1000);
+    this.persistTimer.unref?.();
+  }
+
+  private writeRememberedPhones(): void {
+    {
+      const file = this.rememberedPhonesFile as string;
+      const phones = Array.from(this.activeSessions.values()).map((s) => ({
+        sessionToken: s.sessionToken,
+        deviceLabel: s.deviceLabel,
+        createdAt: s.createdAt,
+        lastUsedAt: Math.max(s.lastSeenAt, s.lastUsedAt ?? 0, s.createdAt),
+      }));
+      try {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, JSON.stringify({ phones }, null, 2), { encoding: 'utf8', mode: 0o600 });
+      } catch (err) {
+        this.logger.warn('Could not save paired phones', { error: err instanceof Error ? err.message : String(err) });
+      }
+    }
   }
 
   private createRandomSixDigitKey(): string {
@@ -304,7 +378,11 @@ export class PairingManager {
     }
     for (const [token, sess] of this.activeSessions) {
       const lastUsed = Math.max(sess.lastSeenAt, sess.lastUsedAt ?? sess.createdAt);
-      if (now - lastUsed > SESSION_IDLE_EXPIRY_MS) this.activeSessions.delete(token);
+      const expiry = this.rememberedPhonesFile ? REMEMBERED_PHONE_MS : SESSION_IDLE_EXPIRY_MS;
+      if (now - lastUsed > expiry) {
+        this.activeSessions.delete(token);
+        this.persistRememberedPhones();
+      }
     }
     const phones = Array.from(this.activeSessions.values())
       .filter((sess) => sess.lastSeenAt > 0 && now - sess.lastSeenAt <= PHONE_LIVE_WINDOW_MS)
@@ -331,6 +409,7 @@ export class PairingManager {
     session.lastUsedAt = Math.max(session.lastUsedAt ?? 0, session.lastSeenAt);
     session.lastSeenAt = 0;
     session.awayAt = this.nowFn();
+    this.persistRememberedPhones();
     return true;
   }
 
@@ -339,6 +418,7 @@ export class PairingManager {
     for (const [token] of this.activeSessions) {
       if (crypto.createHash('sha256').update(token).digest('hex').slice(0, 12) === id) {
         this.activeSessions.delete(token);
+        this.persistRememberedPhones();
         this.logger.info('Disconnected mobile session from the PC screen', {
           remainingSessions: this.activeSessions.size,
         });
@@ -472,6 +552,7 @@ export class PairingManager {
     };
 
     this.activeSessions.set(sessionToken, record);
+    this.persistRememberedPhones();
     this.pairedAtDisplay = new Date(now).toLocaleString('en-US', {
       month: 'short',
       day: 'numeric',
@@ -525,6 +606,7 @@ export class PairingManager {
     } else {
       this.activeSessions.clear();
     }
+    this.persistRememberedPhones();
     this.logger.info('Disconnected mobile session', {
       remainingSessions: this.activeSessions.size,
     });
@@ -537,6 +619,7 @@ export class PairingManager {
       this.activeSessions.clear();
       this.activePairingKey = '';
       this.keyExpiresAt = 0;
+      this.persistRememberedPhones();
       this.logger.info('Windows host communication service stopped; invalidated active secrets and sessions');
     } else {
       this.serverStatus = 'running';

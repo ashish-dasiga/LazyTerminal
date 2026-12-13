@@ -19,6 +19,8 @@ export interface PairLandingInput {
 export interface PairLanding {
   appLink: string;
   intentLink: string;
+  /** The phone web app on this PC, pairing itself on open (iPhone: no app to install). */
+  webAppLink: string;
   code: string;
   address: string;
   pcName: string;
@@ -54,7 +56,9 @@ export function resolvePairLanding(input: PairLandingInput): PairLanding | null 
   const intentLink =
     `intent://pair${query}#Intent;scheme=lazyterminal;package=${ANDROID_PACKAGE};` +
     `S.browser_fallback_url=${encodeURIComponent(APP_DOWNLOAD_URL)};end`;
-  return { appLink, intentLink, code: rawCode, address: `http://${ip}:${input.port}`, pcName };
+  const address = `http://${ip}:${input.port}`;
+  const webAppLink = `${address}/phone/?source=pwa&pair=${encodeURIComponent(appLink)}`;
+  return { appLink, intentLink, webAppLink, code: rawCode, address, pcName };
 }
 
 export function renderPairLandingPage(landing: PairLanding | null): string {
@@ -80,15 +84,23 @@ a{color:#60a5fa}
   const code = `${landing.code.slice(0, 3)}-${landing.code.slice(3)}`;
   return `${head}<h1>Connecting to ${escapeHtml(landing.pcName)}</h1>
 <p id="lt-status">Opening the Lazy Terminal app...</p>
-<a class="btn" id="lt-open" data-testid="open-app" href="${escapeHtml(landing.intentLink)}" data-app-link="${escapeHtml(landing.appLink)}">Open Lazy Terminal</a>
-<p>Don't have the app yet? <a href="${APP_DOWNLOAD_URL}">Download it</a>, open it, and scan this QR code again.</p>
+<a class="btn" id="lt-open" data-testid="open-app" href="${escapeHtml(landing.intentLink)}" data-app-link="${escapeHtml(landing.appLink)}" data-web-app-link="${escapeHtml(landing.webAppLink)}">Open Lazy Terminal</a>
+<p id="lt-get-app">Don't have the app yet? <a href="${APP_DOWNLOAD_URL}">Download it</a>, open it, and scan this QR code again.</p>
+<p id="lt-ios" hidden>On iPhone there's nothing to install: Lazy Terminal opens right here in Safari.</p>
 <div class="box">Or type these in the app:<br>PC address: <b data-testid="pair-address">${escapeHtml(landing.address)}</b><br>Pairing code: <b data-testid="pair-code">${code}</b></div>
 <script>
 (function(){
   var a=document.getElementById('lt-open');
-  var android=/Android/i.test(navigator.userAgent);
-  if(!android){a.href=a.getAttribute('data-app-link');}
-  if(android){setTimeout(function(){window.location.replace(a.href);},60);}
+  var ua=navigator.userAgent;
+  var android=/Android/i.test(ua);
+  // iPhone, iPad (iPadOS says Macintosh but has touch): no app needed, open the web app.
+  var ios=/iPhone|iPad|iPod/i.test(ua)||(/Macintosh/i.test(ua)&&navigator.maxTouchPoints>1);
+  if(ios){
+    a.href=a.getAttribute('data-web-app-link');
+    document.getElementById('lt-get-app').hidden=true;
+    document.getElementById('lt-ios').hidden=false;
+  } else if(!android){a.href=a.getAttribute('data-app-link');}
+  if(android||ios){setTimeout(function(){window.location.replace(a.href);},60);}
   setTimeout(function(){document.getElementById('lt-status').textContent='If the app did not open, tap the button below.';},1800);
 })();
 </script></main></body></html>`;

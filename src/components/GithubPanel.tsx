@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Download, ExternalLink, FolderOpen, Github, Loader2, LogIn, LogOut, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Download, ExternalLink, FolderOpen, Github, KeyRound, Loader2, LogIn, LogOut, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { ApiError, apiRequest } from '../services/apiClient';
 import { useRelay } from '../context/RelayContext';
+import { SetupSteps } from './SetupSteps';
 
 interface GithubUser {
   login: string;
@@ -38,6 +39,118 @@ const TOKEN_URL =
 /** GitHub's token page with "repo" and "delete_repo" already ticked. */
 const DELETE_TOKEN_URL =
   'https://github.com/settings/tokens/new?scopes=repo,delete_repo&description=Lazy%20Terminal%20(delete%20repos)';
+
+
+interface DeviceLoginState {
+  id?: string;
+  state: 'none' | 'installing' | 'starting' | 'waiting_for_code' | 'code' | 'done' | 'failed';
+  code?: string;
+  url?: string;
+  message?: string;
+  user?: GithubUser;
+  canDeleteRepos?: boolean;
+}
+
+/**
+ * Sign in to GitHub with a one-time code (GitHub CLI device login, run on the PC). The person
+ * enters the code at github.com/login/device on the phone, so nothing has to be done at the PC.
+ */
+function GithubCodeLogin({
+  deleteRepos,
+  label,
+  onDone,
+}: {
+  deleteRepos: boolean;
+  label: string;
+  onDone: (state: DeviceLoginState) => void;
+}) {
+  const [login, setLogin] = useState<DeviceLoginState | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!login || ['done', 'failed', 'none'].includes(login.state)) return;
+    const timer = setTimeout(async () => {
+      try {
+        const next = await apiRequest<DeviceLoginState>('/api/v1/github/device-login', { retries: 0 });
+        setLogin(next);
+        if (next.state === 'done') onDone(next);
+      } catch (err) {
+        setError(err instanceof Error ? err.message : String(err));
+      }
+    }, 2000);
+    return () => clearTimeout(timer);
+  }, [login, onDone]);
+
+  const start = async () => {
+    setError(null);
+    try {
+      setLogin(
+        await apiRequest<DeviceLoginState>('/api/v1/github/device-login', {
+          method: 'POST',
+          body: { deleteRepos },
+          retries: 0,
+        }),
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const busy = login && !['done', 'failed', 'none'].includes(login.state);
+  return (
+    <div className="space-y-2" data-testid="github-code-login">
+      {!busy && login?.state !== 'done' && (
+        <button
+          type="button"
+          onClick={start}
+          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#232731] hover:bg-[#2b303b] rounded-lg text-xs text-zinc-100 cursor-pointer"
+          data-testid="github-code-login-start"
+        >
+          <KeyRound className="w-3.5 h-3.5" /> {label}
+        </button>
+      )}
+      {busy && login?.state !== 'code' && (
+        <p className="flex items-center gap-2 text-[11px] text-zinc-400">
+          <Loader2 className="w-3.5 h-3.5 animate-spin" /> {login?.message || 'Starting…'}
+        </p>
+      )}
+      {login?.state === 'code' && login.code && (
+        <div className="p-3 rounded-lg bg-blue-500/[0.07] border border-blue-500/25 space-y-2 text-center" data-testid="github-device-code">
+          <p className="text-[11px] text-zinc-300">Open GitHub and enter this code:</p>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(login.code || '').then(() => setCopied(true), () => {});
+            }}
+            className="text-2xl font-mono font-semibold tracking-[0.2em] text-white cursor-pointer"
+            title="Copy code"
+          >
+            {login.code}
+          </button>
+          <p className="text-[10px] text-zinc-500">{copied ? 'Copied' : 'Tap the code to copy it'}</p>
+          <a
+            href={login.url || 'https://github.com/login/device'}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-md bg-blue-600 hover:bg-blue-500 text-xs text-white"
+          >
+            Open github.com/login/device <ExternalLink className="w-3 h-3" />
+          </a>
+          <p className="text-[10px] text-zinc-500 flex items-center justify-center gap-1.5">
+            <Loader2 className="w-3 h-3 animate-spin" /> Waiting for GitHub…
+          </p>
+        </div>
+      )}
+      {login?.state === 'failed' && (
+        <p className="text-[11px] text-red-300" data-testid="github-code-login-error">
+          {login.message || 'GitHub sign-in did not finish.'}
+        </p>
+      )}
+      {error && <p className="text-[11px] text-red-300">{error}</p>}
+    </div>
+  );
+}
 
 /** Set after the person disconnects, so the panel doesn't quietly sign back in. */
 const NO_AUTO_SIGNIN = 'lazyTerminal.github.noAutoSignin';
@@ -77,6 +190,7 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
   const [needsDeleteScope, setNeedsDeleteScope] = useState(false);
   const [deleteToken, setDeleteToken] = useState('');
   const [deletedRepo, setDeletedRepo] = useState<string | null>(null);
+  const [showCreate, setShowCreate] = useState(false);
   const { selectWorkspacePath } = useRelay();
 
   const refresh = useCallback(async () => {
@@ -288,6 +402,22 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
     }
   };
 
+  const onCodeLoginDone = useCallback(
+    (res: DeviceLoginState) => {
+      if (res.user) setStatus({ connected: true, user: res.user });
+      localStorage.removeItem(NO_AUTO_SIGNIN);
+      setNeedsDeleteScope(false);
+      setDeleteError(null);
+      setSigninNote(
+        res.canDeleteRepos
+          ? `Signed in as @${res.user?.login}. Deleting repositories is allowed now${deleteTarget ? ': tap Delete again' : ''}.`
+          : `Signed in as @${res.user?.login}.`,
+      );
+      void refresh();
+    },
+    [deleteTarget, refresh],
+  );
+
   const openFolder = (folder: string) =>
     run(async () => {
       await selectWorkspacePath(folder);
@@ -381,6 +511,17 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
             {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <LogIn className="w-3.5 h-3.5" />}
             Sign in with GitHub on this PC
           </button>
+          <GithubCodeLogin deleteRepos label="Sign in with a GitHub code instead" onDone={onCodeLoginDone} />
+          <SetupSteps
+            testId="setup-github"
+            title="How GitHub sign-in works (once)"
+            steps={[
+              <>Tap <span className="text-zinc-200">Sign in with a GitHub code instead</span>. A code like ABCD-1234 appears.</>,
+              <>Open <span className="text-zinc-200">github.com/login/device</span> on this phone or any device, enter the code and tap Authorize.</>,
+              <>Done. Clone, create, push and delete repos from the Git tab. You won&apos;t be asked again.</>,
+            ]}
+            note="Already signed in to GitHub on the PC (GitHub Desktop, gh or Git)? Use the blue button instead: no code needed. Deleting a repo needs one extra permission; the app asks for it with another code only the first time."
+          />
           {status.error && <p className="text-[11px] text-amber-300">{status.error}</p>}
           <details className="text-[11px] text-zinc-400">
             <summary className="cursor-pointer select-none">Or paste a token instead</summary>
@@ -556,16 +697,17 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
               )}
               {needsDeleteScope && (
                 <div className="space-y-1.5" data-testid="github-delete-scope-help">
+                  <GithubCodeLogin deleteRepos label="Allow deleting (enter a code on GitHub)" onDone={onCodeLoginDone} />
                   <button
                     type="button"
                     onClick={reloadPcSignin}
                     disabled={deleting}
-                    className="w-full px-3 py-1.5 bg-[#232731] hover:bg-[#2b303b] disabled:opacity-40 rounded-md text-[11px] text-zinc-100 cursor-pointer"
+                    className="w-full px-3 py-1.5 text-zinc-400 hover:text-zinc-200 disabled:opacity-40 rounded-md text-[11px] cursor-pointer"
                     data-testid="github-delete-reload-signin"
                   >
-                    I ran the command on my PC: use its new sign-in
+                    I already ran "gh auth refresh -s delete_repo" on the PC: use that sign-in
                   </button>
-                  <p className="text-[10px] text-zinc-500">Or, without the PC:</p>
+                  <p className="text-[10px] text-zinc-500">Or paste a token:</p>
                   <a
                     href={DELETE_TOKEN_URL}
                     target="_blank"
@@ -621,9 +763,26 @@ export function GithubPanel({ projectPath, projectName, onPushed }: GithubPanelP
         </div>
       )}
 
-      {status?.connected && (
-        <div className="space-y-2" data-testid="github-create-repo">
-          <p className="text-[11px] font-medium text-zinc-300">Create a repository</p>
+      {status?.connected && !showCreate && (
+        <button
+          type="button"
+          onClick={() => setShowCreate(true)}
+          className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-emerald-600/90 hover:bg-emerald-500 rounded-lg text-xs text-white font-medium cursor-pointer"
+          data-testid="github-new-repo"
+        >
+          <Plus className="w-3.5 h-3.5" /> New repository
+        </button>
+      )}
+
+      {status?.connected && showCreate && (
+        <div className="space-y-2 p-2.5 rounded-lg bg-black/20 border border-white/[0.06]" data-testid="github-create-repo">
+          <button
+            type="button"
+            onClick={() => setShowCreate(false)}
+            className="w-full flex items-center justify-between text-[11px] font-medium text-zinc-300 cursor-pointer"
+          >
+            New repository <ChevronDown className="w-3.5 h-3.5 text-zinc-500" />
+          </button>
           <input
             value={repoName}
             onChange={(e) => setRepoName(e.target.value)}

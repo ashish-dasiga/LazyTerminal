@@ -1,4 +1,11 @@
 import { spawn, spawnSync, ChildProcess } from 'child_process';
+import { settingsArgs, type AiSessionSettings } from './aiConversations';
+import {
+  claudePermissionArgs,
+  PERMISSION_REQUEST_MARKER,
+  PermissionDenial,
+  summarizeToolInput,
+} from './aiPermissions';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -83,6 +90,8 @@ export interface ExecuteAiProviderTurnOptions {
   rawInput: string;
   workingDir: string;
   providerSessionId?: string;
+  /** Model / effort picked with /model and /effort on the phone. */
+  settings?: AiSessionSettings;
   envOverrides?: Record<string, string>;
   augmentedPath: string;
   timeoutMs: number;
@@ -688,12 +697,12 @@ async function runClaudePromptTurn(
     '--output-format',
     'stream-json',
     '--verbose',
-    ...plan.modelArgs,
-    // Print mode cannot show approval prompts on the phone, so without a permission mode every
-    // file edit is silently refused. acceptEdits lets Claude edit files in the workspace while
-    // shell commands still need approval. Override with LAZY_TERMINAL_CLAUDE_PERMISSION_MODE.
-    '--permission-mode',
-    process.env.LAZY_TERMINAL_CLAUDE_PERMISSION_MODE || 'acceptEdits',
+    // A model picked with /model wins over the default this app would otherwise pass.
+    ...(opts.settings?.model ? [] : plan.modelArgs),
+    ...settingsArgs('claude', opts.settings),
+    // Print mode cannot show Claude's own approval prompts, so pre-approve shell commands and file
+    // edits, and send anything else Claude gets denied to the phone for approval (aiPermissions.ts).
+    ...claudePermissionArgs(),
     ...(opts.providerSessionId ? ['--resume', opts.providerSessionId] : []),
   ];
   const spec = resolveWindowsExecutableSpawn(opts.executablePath, cliArgs);
@@ -759,6 +768,19 @@ async function runClaudePromptTurn(
 
         if (evt.type === 'result') {
           const isError = Boolean(evt.is_error);
+          if (Array.isArray(evt.permission_denials) && evt.permission_denials.length > 0) {
+            const seen = new Set<string>();
+            const denials: PermissionDenial[] = [];
+            for (const d of evt.permission_denials) {
+              const tool = typeof d?.tool_name === 'string' ? d.tool_name : '';
+              if (!tool || seen.has(tool)) continue;
+              seen.add(tool);
+              denials.push({ tool, detail: redactSecrets(summarizeToolInput(d.tool_input)) });
+            }
+            if (denials.length > 0) {
+              opts.onLine('system', `${PERMISSION_REQUEST_MARKER}${JSON.stringify({ provider: 'claude', denials })}`);
+            }
+          }
           if (isError) sawTurnError = true;
           if (typeof evt.result === 'string' && evt.result.trim()) {
             const cleanResult = redactSecrets(evt.result).trim();
@@ -836,7 +858,7 @@ function runGeminiSingleAttempt(
   modelOverride: string | undefined,
   allow503FastFallback: boolean,
 ): Promise<GeminiAttemptOutcome> {
-  const configuredModel = modelOverride || process.env.GEMINI_MODEL;
+  const configuredModel = modelOverride || opts.settings?.model || process.env.GEMINI_MODEL;
   const cliArgs = [
     '--skip-trust',
     ...(configuredModel ? ['-m', configuredModel] : []),
@@ -1172,7 +1194,7 @@ async function runCodexPromptTurn(
   // workspace-write keeps Codex inside the working folder. Override with LAZY_TERMINAL_CODEX_SANDBOX
   // (read-only | workspace-write | danger-full-access).
   const sandbox = process.env.LAZY_TERMINAL_CODEX_SANDBOX || 'workspace-write';
-  const common = ['exec', '--json', '--skip-git-repo-check', '--sandbox', sandbox];
+  const common = ['exec', '--json', '--skip-git-repo-check', '--sandbox', sandbox, ...settingsArgs('codex', opts.settings)];
   const cliArgs = opts.providerSessionId
     ? [...common, 'resume', '--', opts.providerSessionId, prompt]
     : [...common, '--', prompt];
@@ -1280,7 +1302,7 @@ async function runAntigravityPromptTurn(
       ? ['--continue']
       : [];
   // The prompt goes last: --print takes the next argument as its value.
-  const cliArgs = ['--output-format', 'json', ...resumeArgs, '-p', prompt];
+  const cliArgs = ['--output-format', 'json', ...settingsArgs('antigravity', opts.settings), ...resumeArgs, '-p', prompt];
 
   let conversationId: string | undefined;
   let sawFailure = false;
