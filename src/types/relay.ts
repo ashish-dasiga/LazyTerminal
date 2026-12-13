@@ -171,6 +171,7 @@ export type MobileNavSection =
   | 'git'
   | 'run'
   | 'preview'
+  | 'screen'
   | 'settings'
   | 'more';
 

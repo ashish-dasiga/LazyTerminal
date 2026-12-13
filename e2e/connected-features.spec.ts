@@ -80,7 +80,7 @@ http.createServer((req, res) => {
     const launcher = isWindows ? 'claude.cmd' : 'claude';
     fs.copyFileSync(path.join(FAKE_CLI_SRC, launcher), path.join(fakeBin, launcher));
     if (!isWindows) fs.chmodSync(path.join(fakeBin, launcher), 0o755);
-    for (const k of ['PATH', 'Path', 'LAZY_TERMINAL_DATA_DIR', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'LAZY_TERMINAL_HOST_IP', 'CLAUDE_CONFIG_DIR', 'LAZY_TERMINAL_PREVIEW_PROXY_PORT']) {
+    for (const k of ['PATH', 'Path', 'LAZY_TERMINAL_DATA_DIR', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'LAZY_TERMINAL_HOST_IP', 'CLAUDE_CONFIG_DIR', 'LAZY_TERMINAL_PREVIEW_PROXY_PORT', 'LAZY_TERMINAL_FAKE_SCREENSHOT']) {
       saved[k] = process.env[k];
     }
     const pathKey = isWindows && process.env.Path !== undefined ? 'Path' : 'PATH';
@@ -198,6 +198,32 @@ http.createServer((req, res) => {
     await input.fill('');
   });
 
+  test('Typing a path shows a live dropdown of matching folders and files', async () => {
+    const input = terminalInput();
+    const menu = phone.getByTestId('terminal-path-menu');
+    await input.fill('cd ');
+    await expect(menu).toBeVisible();
+    await expect(menu).toContainText('src');
+    // Matches narrow as you type, without pressing anything.
+    await input.pressSequentially('s');
+    await expect(menu.getByTestId('menu-option')).toHaveCount(1);
+    await shot('18-path-dropdown');
+    await menu.getByTestId('menu-option').first().click();
+    await expect(input).toHaveValue(/^cd src[\\/]$/);
+    // Picking a folder lists what is inside it next.
+    await expect(menu).toContainText('components');
+    await input.pressSequentially('comp');
+    await menu.getByText('components').click();
+    await expect(input).toHaveValue(/^cd src[\\/]components[\\/]$/);
+    await input.fill('cat src/components/Bu');
+    await expect(menu.getByTestId('menu-option')).toHaveCount(1);
+    await menu.getByTestId('menu-option').click();
+    await expect(input).toHaveValue('cat src/components/Button.tsx');
+    // A file is a finished path: the dropdown closes.
+    await expect(menu).toHaveCount(0);
+    await input.fill('');
+  });
+
   test('Preview opens a localhost-only web app on the phone, through the PC app', async () => {
     await phone.locator('nav button[title="Run"]').click();
     await phone.getByTestId('preview-command').fill('node server.cjs');
@@ -292,8 +318,26 @@ http.createServer((req, res) => {
 
   test('Slash commands set the model and effort; past chats can be reopened and continued', async () => {
     const input = phone.locator('input[placeholder*="Message"]');
+    // "/" lists every command, like the CLI on the PC.
     await input.fill('/');
-    await expect(phone.getByTestId('ai-slash-suggestions')).toContainText('/model');
+    const slash = phone.getByTestId('ai-slash-menu');
+    await expect(slash).toContainText('/model');
+    await expect(slash).toContainText('/context');
+    await expect(slash).toContainText('/compact');
+    await input.fill('/mo');
+    await expect(slash.getByTestId('menu-option')).toHaveCount(1);
+    // Picking /model opens the list of models; picking one sets it.
+    await slash.getByTestId('menu-option').click();
+    await expect(input).toHaveValue('/model ');
+    const models = phone.getByTestId('ai-option-menu');
+    await expect(models).toContainText('opus');
+    await expect(models).toContainText('sonnet');
+    await shot('19-model-dropdown');
+    await models.getByText('sonnet', { exact: true }).click();
+    await expect(phone.getByText('Model set to sonnet. It applies from your next message.').last()).toBeVisible();
+    await expect(input).toHaveValue('');
+    await input.fill('/effort ');
+    await expect(phone.getByTestId('ai-option-menu')).toContainText('xhigh');
     await input.fill('/new');
     await input.press('Enter');
     await expect(phone.getByText(/Started a new conversation/).last()).toBeVisible();
@@ -309,6 +353,10 @@ http.createServer((req, res) => {
     await input.fill('remember the word PINEAPPLE');
     await input.press('Enter');
     await expect(phone.getByText(/\{model=opus effort=high resume=none\}/).last()).toBeVisible({ timeout: 30_000 });
+    // After a reply, the list also has the project's own commands that Claude reported.
+    await input.fill('/dep');
+    await expect(phone.getByTestId('ai-slash-menu')).toContainText('/deploy-check');
+    await input.fill('');
     await input.fill('and again');
     await input.press('Enter');
     // The second turn resumes the CLI's own conversation.
@@ -333,6 +381,34 @@ http.createServer((req, res) => {
     await expect(
       phone.getByText(/to "what was the word".*model=opus effort=high resume=11111111-2222-3333-4444-555555555555/).last(),
     ).toBeVisible({ timeout: 30_000 });
+  });
+
+  test('Screenshots of the PC show up in Run > Screen, from the button or /screenshot in an AI chat', async () => {
+    // Stand-in for the PC screen: a picture of the phone page itself.
+    const fakeShot = path.join(tempRoot, 'pc-screen.png');
+    fs.writeFileSync(fakeShot, await phone.screenshot());
+    process.env.LAZY_TERMINAL_FAKE_SCREENSHOT = fakeShot;
+
+    const input = phone.locator('input[placeholder*="Message"]');
+    await input.fill('/scr');
+    await expect(phone.getByTestId('ai-slash-menu')).toContainText('/screenshot');
+    await input.press('Enter');
+    await expect(phone.getByTestId('screenshot-notice')).toContainText('Screenshot saved');
+    await phone.getByTestId('screenshot-view').click();
+    const panel = phone.getByTestId('screen-panel');
+    await expect(panel.getByTestId('screenshot-item')).toHaveCount(1);
+    await expect(panel.getByTestId('screenshot-image')).toBeVisible();
+    await expect(panel).toContainText('from AI chat');
+
+    await panel.getByTestId('take-screenshot').click();
+    await expect(panel.getByTestId('screenshot-item')).toHaveCount(2);
+    await shot('20-screenshots');
+    await panel.getByTestId('screenshot-image').first().click();
+    await expect(phone.getByTestId('screenshot-viewer')).toBeVisible();
+    await phone.getByTestId('screenshot-viewer').getByLabel('Close').click();
+    await panel.getByLabel('Delete screenshot').first().click();
+    await expect(panel.getByTestId('screenshot-item')).toHaveCount(1);
+    await phone.locator('nav button[title="Terminal"]').click();
   });
 
   test('PC goes offline: the phone says so, queues commands, and reconnects by itself', async () => {

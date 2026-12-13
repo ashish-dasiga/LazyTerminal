@@ -145,6 +145,9 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.webkit.PermissionRequest;
+import android.webkit.ValueCallback;
+import android.content.ClipData;
+import android.content.ActivityNotFoundException;
 import java.net.URLEncoder;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
@@ -160,6 +163,8 @@ public class MainActivity extends Activity {
     private static final int CAMERA_REQUEST = 4201;
     private WebView webView;
     private PermissionRequest pendingCameraRequest;
+    private static final int FILE_REQUEST = 4202;
+    private ValueCallback<Uri[]> pendingFileCallback;
 
     /** Only lazyterminal://pair links are passed to the app; the web code validates them again. */
     private static String pairUriFrom(Intent intent) {
@@ -295,11 +300,57 @@ public class MainActivity extends Activity {
             public void onPermissionRequestCanceled(PermissionRequest request) {
                 if (pendingCameraRequest == request) pendingCameraRequest = null;
             }
+
+            // Attachments: <input type="file"> does nothing in a WebView unless the app opens
+            // Android's own picker (photos, files, Drive...) and hands the chosen items back.
+            @Override
+            public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
+                if (pendingFileCallback != null) pendingFileCallback.onReceiveValue(null);
+                pendingFileCallback = callback;
+                Intent intent;
+                try {
+                    intent = params.createIntent();
+                } catch (Exception e) {
+                    intent = new Intent(Intent.ACTION_GET_CONTENT);
+                    intent.setType("*/*");
+                }
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                if (intent.getType() == null || intent.getType().isEmpty()) intent.setType("*/*");
+                if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                    intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                }
+                try {
+                    startActivityForResult(Intent.createChooser(intent, "Attach"), FILE_REQUEST);
+                } catch (ActivityNotFoundException e) {
+                    pendingFileCallback = null;
+                    callback.onReceiveValue(null);
+                    return false;
+                }
+                return true;
+            }
         });
 
         setContentView(webView);
         // Opened by a scanned QR code (camera app or the PC's /pair page): pair right away.
         webView.loadUrl(startUrl(pairUriFrom(getIntent())));
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode != FILE_REQUEST || pendingFileCallback == null) return;
+        Uri[] result = null;
+        if (resultCode == RESULT_OK && data != null) {
+            ClipData clip = data.getClipData();
+            if (clip != null && clip.getItemCount() > 0) {
+                result = new Uri[clip.getItemCount()];
+                for (int i = 0; i < clip.getItemCount(); i++) result[i] = clip.getItemAt(i).getUri();
+            } else if (data.getData() != null) {
+                result = new Uri[] { data.getData() };
+            }
+        }
+        pendingFileCallback.onReceiveValue(result);
+        pendingFileCallback = null;
     }
 
     @Override

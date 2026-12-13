@@ -174,7 +174,7 @@ interface ProviderSettingsSpec {
 export const PROVIDER_SETTINGS: Record<SupportedAiProviderId, ProviderSettingsSpec> = {
   claude: {
     name: 'Claude Code',
-    models: ['sonnet', 'opus', 'haiku', 'default'],
+    models: ['default', 'sonnet', 'opus', 'haiku', 'opusplan', 'sonnet[1m]'],
     efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
     modelArgs: (m) => (m === 'default' ? [] : ['--model', m]),
     effortArgs: (e) => ['--effort', e],
@@ -212,7 +212,7 @@ export function settingsArgs(provider: SupportedAiProviderId, settings?: AiSessi
   ];
 }
 
-const SAFE_VALUE = /^[A-Za-z0-9._:/@-]{1,80}$/;
+const SAFE_VALUE = /^[A-Za-z0-9._:/@\[\]-]{1,80}$/;
 
 export type SlashResult =
   | { handled: false }
@@ -246,6 +246,7 @@ export function handleSlashCommand(
       ...(spec.efforts.length ? [`/effort <${spec.efforts.join(' | ')}>  how hard it thinks`] : []),
       '/new  start a new conversation (also /clear)',
       '/status  show model, effort and folder',
+      '/screenshot  picture of the PC screen, shown in Run > Screen',
       'Past conversations: tap the clock button next to the session name.',
       'Other /commands (like your project’s own) go to the CLI unchanged.',
     ];
@@ -288,4 +289,115 @@ export function handleSlashCommand(
     return { handled: true, message: `Effort set to ${effort}. It applies from your next message.`, settings: { ...current, effort } };
   }
   return { handled: false };
+}
+
+// ---------------------------------------------------------------------------
+// The "/" dropdown: every command a CLI offers, plus the model list for /model.
+// ---------------------------------------------------------------------------
+
+export interface SlashCommandInfo {
+  name: string;
+  description: string;
+  /** Handled on the PC by Lazy Terminal (settings), rather than sent to the CLI. */
+  local?: boolean;
+  /** Takes a value picked from a list (models / efforts). */
+  options?: 'models' | 'efforts';
+}
+
+const LOCAL_COMMANDS: SlashCommandInfo[] = [
+  { name: 'model', description: 'Pick the model', local: true, options: 'models' },
+  { name: 'effort', description: 'How hard it thinks', local: true, options: 'efforts' },
+  { name: 'new', description: 'Start a new conversation', local: true },
+  { name: 'clear', description: 'Start a new conversation', local: true },
+  { name: 'status', description: 'Model, effort and folder in use', local: true },
+  { name: 'screenshot', description: "Picture of the PC's screen, shown in Run > Screen", local: true },
+  { name: 'help', description: 'What these commands do', local: true },
+];
+
+/** What each built-in Claude Code command does (used when Claude reports its command list). */
+const CLAUDE_DESCRIPTIONS: Record<string, string> = {
+  context: 'Show what fills the context window',
+  compact: 'Summarize the conversation to free up context',
+  cost: 'Show the cost and duration of this session',
+  init: 'Create a CLAUDE.md guide for this project',
+  review: 'Review a pull request',
+  'pr-comments': 'Get comments from a GitHub pull request',
+  'security-review': 'Security review of the pending changes',
+  'release-notes': 'Show Claude Code release notes',
+  todos: 'List the current to-dos',
+  usage: 'Show plan usage limits',
+  memory: 'Show memory files',
+  agents: 'List subagents',
+  mcp: 'List connected MCP servers',
+  'output-style': 'Show the output style',
+  insights: 'Report on your Claude Code sessions',
+};
+
+/** Claude Code built-ins that work without the interactive screen; replaced by Claude's own list once seen. */
+const CLAUDE_DEFAULT_COMMANDS = ['context', 'compact', 'cost', 'init', 'review', 'pr-comments', 'security-review', 'release-notes', 'todos'];
+
+const remembered: Partial<Record<SupportedAiProviderId, string[]>> = {};
+
+export function rememberSlashCommands(provider: SupportedAiProviderId, names: unknown[]): void {
+  const clean = names
+    .map((n) => String(n).replace(/^\//, '').trim())
+    .filter((n) => /^[A-Za-z0-9:_.-]{1,64}$/.test(n));
+  if (clean.length) remembered[provider] = Array.from(new Set(clean)).slice(0, 200);
+}
+
+export function listSlashCommands(provider: SupportedAiProviderId): SlashCommandInfo[] {
+  const spec = PROVIDER_SETTINGS[provider];
+  const local = LOCAL_COMMANDS.filter((c) => c.name !== 'effort' || spec.efforts.length > 0);
+  const localNames = new Set(local.map((c) => c.name));
+  const cliNames = provider === 'claude' ? remembered.claude || CLAUDE_DEFAULT_COMMANDS : remembered[provider] || [];
+  const cli = cliNames
+    .filter((n) => !localNames.has(n))
+    .map((n) => ({ name: n, description: CLAUDE_DESCRIPTIONS[n] || `Run /${n} in ${spec.name}` }));
+  return [...local, ...cli];
+}
+
+const modelCache: Partial<Record<SupportedAiProviderId, { at: number; models: string[] }>> = {};
+
+/**
+ * Models for the /model dropdown. Antigravity can list the models the signed-in account may use
+ * (`agy models`); the others have well-known names (any other name can still be typed).
+ */
+export async function listModels(provider: SupportedAiProviderId, executablePath?: string | null): Promise<string[]> {
+  const spec = PROVIDER_SETTINGS[provider];
+  if (provider !== 'antigravity' || !executablePath) return spec.models;
+  const cached = modelCache[provider];
+  if (cached && Date.now() - cached.at < 10 * 60_000) return cached.models;
+  const { spawn } = await import('child_process');
+  const runOnce = () => new Promise<string>((resolve) => {
+    let text = '';
+    try {
+      const isScript = /\.(cmd|bat)$/i.test(executablePath);
+      const child = spawn(isScript ? process.env.ComSpec || 'cmd.exe' : executablePath, isScript ? ['/d', '/s', '/c', `"${executablePath}" models`] : ['models'], {
+        windowsHide: true,
+        windowsVerbatimArguments: isScript,
+        stdio: ['ignore', 'pipe', 'ignore'],
+      });
+      const timer = setTimeout(() => child.kill(), 15_000);
+      child.stdout.on('data', (c) => (text += c.toString()));
+      child.on('close', () => {
+        clearTimeout(timer);
+        resolve(text);
+      });
+      child.on('error', () => resolve(''));
+    } catch {
+      resolve('');
+    }
+  });
+  // agy sometimes answers "timed out waiting for available models" the first time: try twice.
+  const looksLikeError = (text: string) => !text.trim() || /^\s*error\b/i.test(text);
+  let out = await runOnce();
+  if (looksLikeError(out)) out = await runOnce();
+  if (looksLikeError(out)) out = '';
+  const models = out
+    .split(/\r?\n/)
+    .map((l) => l.trim().replace(/^[-*•]\s*/, '').split(/\s+/)[0] || '')
+    .filter((m) => /^[A-Za-z0-9][A-Za-z0-9._:/@-]{1,79}$/.test(m) && !/^(model|name|id|available|error|warning)/i.test(m));
+  const unique = Array.from(new Set(models)).slice(0, 50);
+  if (unique.length) modelCache[provider] = { at: Date.now(), models: unique };
+  return unique.length ? unique : cached?.models || [];
 }

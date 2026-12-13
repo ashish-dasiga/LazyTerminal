@@ -54,7 +54,7 @@ if (p >= 0) {
   const prompt = args[p + 1] || '';
   const sessionId = '11111111-2222-3333-4444-555555555555';
   const emit = (o) => console.log(JSON.stringify(o));
-  emit({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id: sessionId });
+  emit({ type: 'system', subtype: 'init', cwd: process.cwd(), session_id: sessionId, slash_commands: ['context', 'compact', 'cost', 'init', 'review', 'deploy-check'] });
   if (!signedIn()) {
     emit({ type: 'assistant', session_id: sessionId, error: 'authentication_failed', message: { content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } });
     emit({ type: 'result', is_error: true, session_id: sessionId, result: 'Not logged in · Please run /login' });

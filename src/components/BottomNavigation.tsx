@@ -51,7 +51,7 @@ export function BottomNavigation() {
         {tabs.map((tab) => {
           const isActive =
             mobileNav === tab.id ||
-            (tab.id === 'preview' && mobileNav === 'run') ||
+            (tab.id === 'preview' && (mobileNav === 'run' || mobileNav === 'screen')) ||
             (tab.id === 'more' && mobileNav === 'settings');
 
           return (
