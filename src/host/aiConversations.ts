@@ -246,6 +246,7 @@ export function handleSlashCommand(
       ...(spec.efforts.length ? [`/effort <${spec.efforts.join(' | ')}>  how hard it thinks`] : []),
       '/new  start a new conversation (also /clear)',
       '/status  show model, effort and folder',
+      '/screenshot  picture of the PC screen, shown in Run > Screen',
       'Past conversations: tap the clock button next to the session name.',
       'Other /commands (like your project’s own) go to the CLI unchanged.',
     ];
@@ -309,6 +310,7 @@ const LOCAL_COMMANDS: SlashCommandInfo[] = [
   { name: 'new', description: 'Start a new conversation', local: true },
   { name: 'clear', description: 'Start a new conversation', local: true },
   { name: 'status', description: 'Model, effort and folder in use', local: true },
+  { name: 'screenshot', description: "Picture of the PC's screen, shown in Run > Screen", local: true },
   { name: 'help', description: 'What these commands do', local: true },
 ];
 

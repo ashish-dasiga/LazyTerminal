@@ -1,8 +1,9 @@
 import React, { useState, useRef, useEffect, KeyboardEvent } from 'react';
 import { apiRequest } from '../services/apiClient';
 import { useRelay } from '../context/RelayContext';
-import { Send, CornerDownLeft, ArrowUp, ArrowDown, X, Square, Keyboard, Folder, File, Image as ImageIcon } from 'lucide-react';
+import { Send, CornerDownLeft, ArrowUp, ArrowDown, X, Square, Keyboard, Folder, File, Image as ImageIcon, Camera, Loader2 } from 'lucide-react';
 import { AiAttachButton, AiAttachment, promptWithAttachments } from './AiAttachments';
+import { requestScreenshot } from './ScreenshotsPanel';
 
 interface DeveloperAccessoryBarProps {
   onFocusInput?: () => void;
@@ -53,7 +54,7 @@ const AI_NAMES: Record<string, string> = {
  * because those keys mean nothing to an AI agent.
  */
 export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
-  const { executeCommand, sendSignal, history, device, activeSession, completeLine } = useRelay();
+  const { executeCommand, sendSignal, history, device, activeSession, completeLine, setMobileNav } = useRelay();
 
   const [inputVal, setInputVal] = useState('');
   const [historyIndex, setHistoryIndex] = useState<number>(-1);
@@ -65,6 +66,17 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
   const [attachments, setAttachments] = useState<AiAttachment[]>([]);
 
   const isAi = AI_TYPES.has(activeSession.type);
+  const [shotNotice, setShotNotice] = useState<{ state: 'busy' | 'done' | 'error'; text: string } | null>(null);
+
+  /** /screenshot is answered by the phone and the PC app, not the CLI, so it works while the agent is busy. */
+  const runLocalCommand = (text: string): boolean => {
+    if (!isAi || !/^\/(screenshot|screen|ss)\s*$/i.test(text.trim())) return false;
+    setShotNotice({ state: 'busy', text: 'Taking a screenshot of the PC…' });
+    requestScreenshot('ai')
+      .then(() => setShotNotice({ state: 'done', text: 'Screenshot saved in Run > Screen.' }))
+      .catch((err) => setShotNotice({ state: 'error', text: err instanceof Error ? err.message : String(err) }));
+    return true;
+  };
 
   // Live path suggestions while typing a shell command (cd ash… -> Ashish Dasiga).
   const [pathMenu, setPathMenu] = useState<{ line: string; lines: string[]; matches: string[] } | null>(null);
@@ -123,7 +135,9 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
 
   const handleSend = () => {
     if (!canSend) return;
-    if (isAi && attachments.length > 0) {
+    if (attachments.length === 0 && runLocalCommand(inputVal)) {
+      // handled on the phone
+    } else if (isAi && attachments.length > 0) {
       executeCommand(promptWithAttachments(inputVal.trim() || 'Please look at the attached items.', attachments));
       setAttachments([]);
     } else {
@@ -138,7 +152,7 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
   };
 
   const sendNow = (text: string) => {
-    executeCommand(text);
+    if (!runLocalCommand(text)) executeCommand(text);
     setInputVal('');
     setMenuIndex(-1);
     inputRef.current?.focus();
@@ -328,6 +342,36 @@ export function DeveloperAccessoryBar(_props: DeveloperAccessoryBarProps) {
               {sug}
             </button>
           ))}
+        </div>
+      )}
+
+      {isAi && shotNotice && (
+        <div
+          data-testid="screenshot-notice"
+          className={`flex items-center gap-2 px-3 py-2 rounded-xl text-xs ${
+            shotNotice.state === 'error' ? 'bg-rose-500/10 text-rose-200' : 'bg-blue-500/10 text-blue-100'
+          }`}
+        >
+          {shotNotice.state === 'busy' ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : <Camera className="w-3.5 h-3.5 shrink-0" />}
+          <span className="flex-1 min-w-0">{shotNotice.text}</span>
+          {shotNotice.state === 'done' && (
+            <button
+              type="button"
+              onClick={() => {
+                setShotNotice(null);
+                setMobileNav('screen');
+              }}
+              className="px-2.5 py-1 rounded-lg bg-blue-600 text-white font-medium cursor-pointer"
+              data-testid="screenshot-view"
+            >
+              View
+            </button>
+          )}
+          {shotNotice.state !== 'busy' && (
+            <button type="button" onClick={() => setShotNotice(null)} className="p-1 text-zinc-400 cursor-pointer" aria-label="Dismiss">
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       )}
 

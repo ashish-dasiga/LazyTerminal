@@ -1,5 +1,6 @@
 import path from 'path';
 import fs from 'fs';
+import { deleteScreenshot, listScreenshots, readScreenshot, takeScreenshot } from './screenCapture';
 import { PROVIDER_SETTINGS, deleteConversation, getConversation, listConversations, listModels, listSlashCommands } from './aiConversations';
 import express, { Request, Response, NextFunction, Router } from 'express';
 import os from 'os';
@@ -590,6 +591,31 @@ export function createHostCompanion(
       return;
     }
     res.status(200).json(result);
+  });
+
+  // Screenshots of the PC's screen, shown on the phone in Run > Screen.
+  router.get('/screen/screenshots', requireSessionAuth, (_req: Request, res: Response) => {
+    res.status(200).json({ screenshots: listScreenshots() });
+  });
+  router.post('/screen/screenshots', requireSessionAuth, async (req: Request, res: Response) => {
+    try {
+      const shot = await takeScreenshot(req.body?.source === 'ai' ? 'ai' : 'button');
+      logger.info('Took a screenshot for the phone', { id: shot.id });
+      res.status(201).json(shot);
+    } catch (err) {
+      res.status(500).json({ error: { code: 'SCREENSHOT_FAILED', message: err instanceof Error ? err.message : String(err), retryable: true } });
+    }
+  });
+  router.get('/screen/screenshots/:id', requireSessionAuth, (req: Request, res: Response) => {
+    const shot = readScreenshot(String(req.params.id));
+    if (!shot) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Screenshot not found.', retryable: false } });
+      return;
+    }
+    res.status(200).json({ ...shot.info, dataUrl: shot.dataUrl });
+  });
+  router.delete('/screen/screenshots/:id', requireSessionAuth, (req: Request, res: Response) => {
+    res.status(200).json({ deleted: deleteScreenshot(String(req.params.id)) });
   });
 
   // Everything the phone's "/" dropdown shows for one AI tool: commands, models and effort levels.

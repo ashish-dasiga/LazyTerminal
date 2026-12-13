@@ -18,12 +18,12 @@ import {
   ListChecks,
 } from 'lucide-react';
 import { ProjectTasks } from './RunDebugScreen';
+import { ScreenshotsPanel } from '../components/ScreenshotsPanel';
 import { getAppConfig } from '../services/config';
 import { DevServer, ProjectFile } from '../types/relay';
 import { getBackendAdapter } from '../services';
-import { DesktopAppStreamInfo } from '../services/contracts';
 
-type PreviewCategory = 'tasks' | 'web' | 'python' | 'desktop';
+type PreviewCategory = 'tasks' | 'web' | 'python' | 'screen';
 
 function collectPythonFiles(files: ProjectFile[]): string[] {
   const results: string[] = [];
@@ -70,7 +70,6 @@ export function PreviewScreen({ initialCategory = 'web' }: { initialCategory?: P
   const [pythonError, setPythonError] = useState<string | null>(null);
 
   // Real Desktop Stream capability check state
-  const [desktopStreamInfo, setDesktopStreamInfo] = useState<DesktopAppStreamInfo | null>(null);
 
 
   useEffect(() => {
@@ -79,15 +78,6 @@ export function PreviewScreen({ initialCategory = 'web' }: { initialCategory?: P
     }
   }, [workspacePythonFiles, pythonScriptPath]);
 
-  useEffect(() => {
-    if (activeCategory === 'desktop' && device.isOnline) {
-      const adapter = getBackendAdapter();
-      adapter.preview
-        .getDesktopAppStream('host-desktop')
-        .then((info) => setDesktopStreamInfo(info))
-        .catch(() => setDesktopStreamInfo(null));
-    }
-  }, [activeCategory, device.isOnline]);
 
   const selectedServer: DevServer | undefined =
     devServers.find((s) => s.id === selectedServerId) ||
@@ -214,7 +204,7 @@ export function PreviewScreen({ initialCategory = 'web' }: { initialCategory?: P
           ['tasks', 'Tasks', <ListChecks key="t" className="w-3.5 h-3.5 shrink-0" />],
           ['web', 'Web app', <Globe key="g" className="w-3.5 h-3.5 shrink-0" />],
           ['python', 'Python', <FileCode key="p" className="w-3.5 h-3.5 shrink-0" />],
-          ['desktop', 'Desktop', <Monitor key="d" className="w-3.5 h-3.5 shrink-0" />],
+          ['screen', 'Screen', <Monitor key="d" className="w-3.5 h-3.5 shrink-0" />],
         ] as Array<[PreviewCategory, string, React.ReactNode]>).map(([id, label, icon]) => (
           <button
             key={id}
@@ -545,29 +535,8 @@ export function PreviewScreen({ initialCategory = 'web' }: { initialCategory?: P
         </div>
       )}
 
-      {/* CATEGORY 3: WINDOWS DESKTOP APP PREVIEW (HONEST CAPABILITY STATE) */}
-      {activeCategory === 'desktop' && (
-        <div className="w-full space-y-3">
-          <div className="border border-[#252831] rounded-lg bg-[#16181e] p-5 text-center space-y-3">
-            <div className="w-10 h-10 mx-auto rounded-md bg-[#1c1f26] border border-[#2b303b] flex items-center justify-center text-zinc-400">
-              <Monitor className="w-5 h-5" />
-            </div>
-
-            <div className="space-y-1 max-w-md mx-auto">
-              <h3 className="text-sm font-semibold text-white">
-                Desktop Window Stream Not Enabled in Local MVP
-              </h3>
-              <p className="text-xs text-zinc-400 leading-relaxed">
-                {desktopStreamInfo?.reason
-                  ? desktopStreamInfo.reason
-                  : 'Real-time Windows desktop GUI capture (DXGI/WebRTC) is not active in this local-first companion.'}{' '}
-                Launch native Windows executables directly via the PowerShell Terminal or Run & Debug tab.
-              </p>
-            </div>
-          </div>
-        </div>
-      )}
-
+      {/* CATEGORY 3: SCREENSHOTS OF THE PC */}
+      {activeCategory === 'screen' && <ScreenshotsPanel />}
 
       {/* LAN URL Modal */}
       {showQrModal && selectedServer && (

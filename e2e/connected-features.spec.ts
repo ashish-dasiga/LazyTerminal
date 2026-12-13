@@ -80,7 +80,7 @@ http.createServer((req, res) => {
     const launcher = isWindows ? 'claude.cmd' : 'claude';
     fs.copyFileSync(path.join(FAKE_CLI_SRC, launcher), path.join(fakeBin, launcher));
     if (!isWindows) fs.chmodSync(path.join(fakeBin, launcher), 0o755);
-    for (const k of ['PATH', 'Path', 'LAZY_TERMINAL_DATA_DIR', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'LAZY_TERMINAL_HOST_IP', 'CLAUDE_CONFIG_DIR', 'LAZY_TERMINAL_PREVIEW_PROXY_PORT']) {
+    for (const k of ['PATH', 'Path', 'LAZY_TERMINAL_DATA_DIR', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_OAUTH_TOKEN', 'LAZY_TERMINAL_HOST_IP', 'CLAUDE_CONFIG_DIR', 'LAZY_TERMINAL_PREVIEW_PROXY_PORT', 'LAZY_TERMINAL_FAKE_SCREENSHOT']) {
       saved[k] = process.env[k];
     }
     const pathKey = isWindows && process.env.Path !== undefined ? 'Path' : 'PATH';
@@ -381,6 +381,34 @@ http.createServer((req, res) => {
     await expect(
       phone.getByText(/to "what was the word".*model=opus effort=high resume=11111111-2222-3333-4444-555555555555/).last(),
     ).toBeVisible({ timeout: 30_000 });
+  });
+
+  test('Screenshots of the PC show up in Run > Screen, from the button or /screenshot in an AI chat', async () => {
+    // Stand-in for the PC screen: a picture of the phone page itself.
+    const fakeShot = path.join(tempRoot, 'pc-screen.png');
+    fs.writeFileSync(fakeShot, await phone.screenshot());
+    process.env.LAZY_TERMINAL_FAKE_SCREENSHOT = fakeShot;
+
+    const input = phone.locator('input[placeholder*="Message"]');
+    await input.fill('/scr');
+    await expect(phone.getByTestId('ai-slash-menu')).toContainText('/screenshot');
+    await input.press('Enter');
+    await expect(phone.getByTestId('screenshot-notice')).toContainText('Screenshot saved');
+    await phone.getByTestId('screenshot-view').click();
+    const panel = phone.getByTestId('screen-panel');
+    await expect(panel.getByTestId('screenshot-item')).toHaveCount(1);
+    await expect(panel.getByTestId('screenshot-image')).toBeVisible();
+    await expect(panel).toContainText('from AI chat');
+
+    await panel.getByTestId('take-screenshot').click();
+    await expect(panel.getByTestId('screenshot-item')).toHaveCount(2);
+    await shot('20-screenshots');
+    await panel.getByTestId('screenshot-image').first().click();
+    await expect(phone.getByTestId('screenshot-viewer')).toBeVisible();
+    await phone.getByTestId('screenshot-viewer').getByLabel('Close').click();
+    await panel.getByLabel('Delete screenshot').first().click();
+    await expect(panel.getByTestId('screenshot-item')).toHaveCount(1);
+    await phone.locator('nav button[title="Terminal"]').click();
   });
 
   test('PC goes offline: the phone says so, queues commands, and reconnects by itself', async () => {

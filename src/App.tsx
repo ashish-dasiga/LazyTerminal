@@ -74,9 +74,12 @@ function AppContent() {
         return <SourceControlScreen />;
       case 'run':
         // Run & Debug and Preview are one screen now: project tasks are its first tab.
-        return <PreviewScreen initialCategory="tasks" />;
+        return <PreviewScreen key="run" initialCategory="tasks" />;
       case 'preview':
-        return <PreviewScreen />;
+        return <PreviewScreen key="preview" />;
+      case 'screen':
+        // Screenshots of the PC (from the Screen tab's button or /screenshot in an AI chat).
+        return <PreviewScreen key="screen" initialCategory="screen" />;
       case 'settings':
         // Settings now live on the More screen.
         return <MoreScreen onSwitchToTerminal={() => {}} />;
