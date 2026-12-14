@@ -496,26 +496,33 @@ function ChangesView({
   const suggestion = suggestMessage(target);
   const allPicked = rows.length > 0 && rows.every((r) => r.picked === 'all');
 
-  const toggle = async (r: FileRow) => {
+  // Git allows one change to the index at a time (index.lock), so quick taps run one after another.
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const toggle = (r: FileRow) => {
     setPending((p) => new Set(p).add(r.path));
-    try {
-      const files = r.oldPath && r.kind === 'renamed' ? [r.oldPath, r.path] : [r.path];
-      if (r.picked === 'all') await gitApi.unstage(root, files);
-      else await gitApi.stage(root, files);
-    } catch (e) {
-      showToast({ kind: 'error', text: errText(e) });
-    } finally {
-      await after();
-      setPending((p) => {
-        const n = new Set(p);
-        n.delete(r.path);
-        return n;
-      });
-    }
+    const job = async () => {
+      try {
+        const files = r.oldPath && r.kind === 'renamed' ? [r.oldPath, r.path] : [r.path];
+        if (r.picked === 'all') await gitApi.unstage(root, files);
+        else await gitApi.stage(root, files);
+      } catch (e) {
+        showToast({ kind: 'error', text: errText(e) });
+      } finally {
+        await after();
+        setPending((p) => {
+          const n = new Set(p);
+          n.delete(r.path);
+          return n;
+        });
+      }
+    };
+    queue.current = queue.current.then(job, job);
+    return queue.current;
   };
 
   const toggleAll = async () => {
     setPending(new Set(rows.map((r) => r.path)));
+    await queue.current;
     try {
       if (allPicked) await gitApi.unstage(root, []);
       else await gitApi.stage(root, []);
@@ -531,9 +538,12 @@ function ChangesView({
     const text = message.trim() || suggestion;
     if (!text) return;
     setBusy(andPush ? 'commit-push' : 'commit');
+    await queue.current; // let any file picks finish first
     try {
       // Nothing picked: commit everything that changed.
-      if (pickedRows.length === 0) await gitApi.stage(root, []);
+      // Check the PC's state (not this screen's) so a pick made a moment ago counts.
+      const fresh = await gitApi.status(root);
+      if (!(fresh.changedFiles || []).some((f) => f.staged)) await gitApi.stage(root, []);
       const r = await gitApi.commit(root, text);
       setMessage('');
       if (andPush) {

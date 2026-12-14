@@ -250,6 +250,18 @@ test('a plain folder can start using Git; push without a remote explains what to
   assert.equal(u.status, 200, JSON.stringify(u.json));
 });
 
+test('a pick that meets a busy index (index.lock) waits and goes through', async () => {
+  fs.writeFileSync(path.join(work, 'locked.txt'), 'x\n');
+  const lock = path.join(work, '.git', 'index.lock');
+  fs.writeFileSync(lock, '');
+  setTimeout(() => fs.rmSync(lock, { force: true }), 250);
+  const r = await call('POST', '/git/stage', { projectPath: work, files: ['locked.txt'] });
+  assert.equal(r.status, 200, JSON.stringify(r.json));
+  assert.match(git(work, 'diff', '--cached', '--name-only'), /locked\.txt/);
+  git(work, 'reset', '-q', 'locked.txt');
+  fs.rmSync(path.join(work, 'locked.txt'));
+});
+
 test('paths outside the allowed roots are refused', async () => {
   const r = await call('GET', `/git/log?${qs({ projectPath: os.homedir() === tmp ? '/' : path.parse(tmp).root })}`);
   assert.equal(r.status, 403);

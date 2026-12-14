@@ -13,7 +13,7 @@ import {
 
 export const gitRouter = Router();
 
-function runGit(args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<{ stdout: string; stderr: string }> {
+function runGitOnce(args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<{ stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
     execFile(
       'git',
@@ -28,6 +28,22 @@ function runGit(args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<{
       },
     );
   });
+}
+
+/**
+ * Runs git. Two quick requests (e.g. two file picks) can collide on .git/index.lock, which is
+ * held only for a moment, so that one case is retried a few times.
+ */
+async function runGit(args: string[], cwd: string, env?: NodeJS.ProcessEnv): Promise<{ stdout: string; stderr: string }> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await runGitOnce(args, cwd, env);
+    } catch (err) {
+      const e = err as Error & { stderr?: string };
+      if (attempt >= 4 || !/index\.lock/.test(`${e.stderr || ''}${e.message}`)) throw err;
+      await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+    }
+  }
 }
 
 /** Like runGit but keeps the output untouched (needed for -z output, where trimming could cut a name). */
