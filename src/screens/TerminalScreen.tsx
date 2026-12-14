@@ -6,6 +6,7 @@ import { DeveloperAccessoryBar } from '../components/DeveloperAccessoryBar';
 import { CliMissingInterceptor } from '../components/CliMissingInterceptor';
 import { Clock, Search, X, Wrench, ShieldQuestion, Check, Loader2 } from 'lucide-react';
 import { apiRequest } from '../services/apiClient';
+import { SourceControlPanel } from '../components/sourceControl/SourceControlPanel';
 
 const PERMISSION_MARKER = '[LT_PERMISSION_REQUEST]';
 
@@ -128,7 +129,11 @@ export function TerminalScreen() {
     activeSession,
     activeProject,
     fontSize,
+    setMobileNav,
+    refreshGitStatus,
   } = useRelay();
+  const [scmOpen, setScmOpen] = useState(false);
+  const [scmRefreshKey, setScmRefreshKey] = useState(0);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [showSearch, setShowSearch] = useState(false);
@@ -159,14 +164,34 @@ export function TerminalScreen() {
     : visibleBuffer;
 
   return (
-    <div className="flex flex-col h-full bg-[#111318] select-text">
+    <div className="relative flex flex-col h-full bg-[#111318] select-text">
       {/* 1. Compact Session Switcher Header & Toolbar */}
       <SessionDrawer
         showSearch={showSearch}
         setShowSearch={setShowSearch}
         autoScrollLocked={autoScrollLocked}
         setAutoScrollLocked={setAutoScrollLocked}
+        sourceControlCwd={promptPath}
+        onOpenSourceControl={() => setScmOpen(true)}
+        sourceControlRefreshKey={scmRefreshKey}
       />
+
+      {scmOpen && (
+        <SourceControlPanel
+          cwd={promptPath}
+          onClose={() => {
+            setScmOpen(false);
+            setScmRefreshKey((k) => k + 1);
+          }}
+          onOpenGitTab={() => {
+            setScmOpen(false);
+            setMobileNav('git');
+          }}
+          onChanged={() => {
+            refreshGitStatus().catch(() => {});
+          }}
+        />
+      )}
 
       {/* 2. Expandable Search Bar (when active) */}
       {showSearch && (

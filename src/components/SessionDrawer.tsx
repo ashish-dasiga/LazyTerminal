@@ -21,12 +21,17 @@ import {
 import { TerminalSession } from '../types/relay';
 import { AiChatsSheet } from './AiChatsSheet';
 import { History } from 'lucide-react';
+import { SourceControlButton } from './sourceControl/SourceControlButton';
 
 interface SessionHeaderProps {
   showSearch: boolean;
   setShowSearch: (show: boolean) => void;
   autoScrollLocked: boolean;
   setAutoScrollLocked: (locked: boolean) => void;
+  /** Folder the terminal is in, and how to open source control for it. */
+  sourceControlCwd?: string;
+  onOpenSourceControl?: () => void;
+  sourceControlRefreshKey?: number;
 }
 
 export function SessionDrawer({
@@ -34,6 +39,9 @@ export function SessionDrawer({
   setShowSearch,
   autoScrollLocked,
   setAutoScrollLocked,
+  sourceControlCwd,
+  onOpenSourceControl,
+  sourceControlRefreshKey,
 }: SessionHeaderProps) {
   const {
     sessions,
@@ -393,7 +401,10 @@ export function SessionDrawer({
       </div>
 
       {/* Right: Minimal Terminal Utilities */}
-      <div className="flex items-center gap-1">
+      <div className="flex items-center gap-0.5">
+        {onOpenSourceControl && sourceControlCwd && (
+          <SourceControlButton cwd={sourceControlCwd} onOpen={onOpenSourceControl} refreshKey={sourceControlRefreshKey} />
+        )}
         <button
           onClick={() => setShowSearch(!showSearch)}
           className={`p-2 rounded-lg transition-colors cursor-pointer ${

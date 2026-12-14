@@ -320,6 +320,10 @@ export interface GitStatusResponse {
   dirtyFilesCount: number;
   ahead: number;
   behind: number;
+  /** The remote branch this one follows (e.g. origin/main), when it has one. */
+  upstream?: string;
+  /** Whether the repository has any remote (GitHub etc.) to push to. */
+  hasRemote?: boolean;
   lastCommit: {
     hash: string;
     message: string;
@@ -328,8 +332,10 @@ export interface GitStatusResponse {
   };
   changedFiles: Array<{
     path: string;
-    status: 'M' | 'A' | 'D' | 'U';
+    /** R = renamed (oldPath holds the previous name). */
+    status: 'M' | 'A' | 'D' | 'U' | 'R';
     staged: boolean;
+    oldPath?: string;
   }>;
 }
 
