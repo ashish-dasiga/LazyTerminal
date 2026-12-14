@@ -215,9 +215,18 @@ test.describe.serial('Source control panel', () => {
     await expect(panel().getByTestId('scm-remote-branch')).toContainText('dark-mode');
     await shot('scm-06-branches');
 
-    await panel().getByTestId('scm-pull').click();
-    await expect(panel().getByTestId('scm-toast')).toContainText('Pulled', { timeout: 30_000 });
+    // Both sides have something: commit locally, then one Sync pulls the teammate's work and pushes ours.
+    await panel().getByTestId('scm-tab-changes').click();
+    await panel().getByTestId('scm-message').fill('Remove package.json');
+    await panel().getByTestId('scm-commit').click();
+    await expect(panel().getByTestId('scm-sync-text')).toHaveText('1 to pull and 1 to push. Sync does both.');
+    await expect(panel().getByTestId('scm-sync-btn')).toHaveText('Sync');
+    await expect(panel().getByTestId('scm-sync-btn')).toBeEnabled();
+    await shot('scm-08-sync');
+    await panel().getByTestId('scm-sync-btn').click();
+    await expect(panel().getByTestId('scm-toast')).toContainText('Synced: pulled the latest and pushed', { timeout: 30_000 });
     expect(fs.existsSync(path.join(project, 'CHANGELOG.md'))).toBe(true);
+    expect(git(remote, ['log', '--format=%s', 'main'])).toContain('Remove package.json');
     await expect(panel().getByTestId('scm-sync-text')).toContainText('Up to date');
   });
 

@@ -37,7 +37,7 @@ import {
 } from './gitApi';
 
 type View = 'changes' | 'history' | 'branches';
-type Busy = null | 'commit' | 'commit-push' | 'push' | 'pull' | 'fetch' | 'switch' | 'create' | 'init' | 'undo';
+type Busy = null | 'commit' | 'commit-push' | 'push' | 'pull' | 'sync' | 'fetch' | 'switch' | 'create' | 'init' | 'undo';
 interface Toast {
   kind: 'ok' | 'error' | 'info';
   text: string;
@@ -168,21 +168,19 @@ export function SourceControlPanel({
     }
   }, [root, showToast, authHelp, after]);
 
-  const checkRemote = useCallback(async () => {
-    setBusy('fetch');
+  /** Sync = pull what's new (if the branch is on the remote), then push what's yours. */
+  const sync = useCallback(async () => {
+    setBusy('sync');
     try {
-      await gitApi.fetch(root);
-      const s = await refresh();
-      showToast({
-        kind: 'info',
-        text: s && s.behind > 0 ? `${s.behind} new commit${s.behind === 1 ? '' : 's'} to pull.` : 'Nothing new on the remote.',
-      });
+      const r = await syncBranch(root, Boolean(status?.upstream));
+      showToast({ kind: 'ok', text: r });
     } catch (e) {
       showToast(authHelp(errText(e)));
     } finally {
       setBusy(null);
+      await after();
     }
-  }, [root, refresh, showToast, authHelp]);
+  }, [root, status?.upstream, showToast, authHelp, after]);
 
   const startGit = useCallback(async () => {
     setBusy('init');
@@ -258,7 +256,7 @@ export function SourceControlPanel({
         <NotARepo cwd={cwd} busy={busy === 'init'} onStart={startGit} onOpenGitTab={onOpenGitTab} />
       ) : (
         <>
-          <SyncStrip status={status} busy={busy} onPush={push} onPull={pull} onCheck={checkRemote} />
+          <SyncStrip status={status} busy={busy} onPush={push} onPull={pull} onSync={sync} />
 
           {/* View switcher */}
           <div className="shrink-0 px-3 pt-2.5 pb-2">
@@ -357,6 +355,21 @@ export function SourceControlPanel({
   );
 }
 
+/** Pull (when the branch has a remote copy), then push if anything is left to send. Returns a summary. */
+async function syncBranch(root: string, hasUpstream: boolean): Promise<string> {
+  let pulled = false;
+  if (hasUpstream) {
+    const before = await gitApi.status(root);
+    const p = await gitApi.pull(root);
+    pulled = before.behind > 0 || !/Already up to date/i.test(p.output);
+  }
+  const s = await gitApi.status(root);
+  if (s.upstream && s.ahead === 0) return pulled ? 'Synced: pulled the latest commits.' : 'Already in sync. Nothing new on either side.';
+  const r = await gitApi.push(root);
+  if (r.published) return `Synced: published ${s.branch}.`;
+  return pulled ? `Synced: pulled the latest and pushed ${s.ahead} commit${s.ahead === 1 ? '' : 's'}.` : `Synced: pushed ${s.ahead} commit${s.ahead === 1 ? '' : 's'}.`;
+}
+
 // ---------------------------------------------------------------------------
 // Sync strip: one sentence about this branch and the remote, with Pull and Push.
 // ---------------------------------------------------------------------------
@@ -366,13 +379,13 @@ function SyncStrip({
   busy,
   onPush,
   onPull,
-  onCheck,
+  onSync,
 }: {
   status: GitStatusResponse;
   busy: Busy;
   onPush: () => void;
   onPull: () => void;
-  onCheck: () => void;
+  onSync: () => void;
 }) {
   const { ahead, behind, upstream, hasRemote } = status;
   const noUpstream = hasRemote && !upstream;
@@ -390,7 +403,7 @@ function SyncStrip({
     text = 'This branch is not on GitHub yet. Push to publish it.';
   } else if (ahead && behind) {
     icon = <GitMerge className="w-4 h-4 text-amber-300" />;
-    text = `${behind} to pull and ${ahead} to push. Pull first.`;
+    text = `${behind} to pull and ${ahead} to push. Sync does both.`;
   } else if (ahead) {
     icon = <ArrowUp className="w-4 h-4 text-sky-300" />;
     text = `${ahead} commit${ahead === 1 ? '' : 's'} ready to push`;
@@ -413,19 +426,32 @@ function SyncStrip({
       </p>
       {hasRemote ? (
         <div className="flex items-center gap-1.5 shrink-0">
-          {!ahead && !behind && !noUpstream && (
-            <button type="button" onClick={onCheck} disabled={busy !== null} className={btn(false)} title="Check the remote for new commits" aria-label="Check for new commits">
-              {busy === 'fetch' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+          {upstream && (
+            <button
+              type="button"
+              onClick={onSync}
+              disabled={busy !== null}
+              className={ahead && behind ? btn(true) : btn(false)}
+              title="Sync: pull new commits, then push yours"
+              aria-label="Sync changes"
+              data-testid="scm-sync-btn"
+            >
+              {busy === 'sync' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+              {ahead && behind ? 'Sync' : null}
             </button>
           )}
-          <button type="button" onClick={onPull} disabled={busy !== null || Boolean(noUpstream)} className={btn(pullHot)} data-testid="scm-pull">
-            {busy === 'pull' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowDown className="w-3.5 h-3.5" />}
-            Pull{behind ? ` ${behind}` : ''}
-          </button>
-          <button type="button" onClick={onPush} disabled={busy !== null} className={btn(pushHot)} data-testid="scm-push">
-            {busy === 'push' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowUp className="w-3.5 h-3.5" />}
-            {noUpstream ? 'Publish' : `Push${ahead ? ` ${ahead}` : ''}`}
-          </button>
+          {!(ahead && behind) && (
+            <>
+              <button type="button" onClick={onPull} disabled={busy !== null || Boolean(noUpstream)} className={btn(pullHot)} data-testid="scm-pull">
+                {busy === 'pull' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowDown className="w-3.5 h-3.5" />}
+                Pull{behind ? ` ${behind}` : ''}
+              </button>
+              <button type="button" onClick={onPush} disabled={busy !== null} className={btn(pushHot)} data-testid="scm-push">
+                {busy === 'push' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowUp className="w-3.5 h-3.5" />}
+                {noUpstream ? 'Publish' : `Push${ahead ? ` ${ahead}` : ''}`}
+              </button>
+            </>
+          )}
         </div>
       ) : null}
     </div>
@@ -512,8 +538,9 @@ function ChangesView({
       setMessage('');
       if (andPush) {
         try {
-          const p = await gitApi.push(root);
-          showToast({ kind: 'ok', text: `Committed ${r.commitHash} and ${p.published ? 'published the branch' : 'pushed'}.` });
+          // Pull first when the branch is on the remote, so a teammate's new commit never blocks the push.
+          const summary = await syncBranch(root, Boolean(status.upstream));
+          showToast({ kind: 'ok', text: `Committed ${r.commitHash}. ${summary}` });
         } catch (e) {
           showToast(authHelp(`Committed ${r.commitHash}, but the push failed: ${errText(e)}`));
         }
