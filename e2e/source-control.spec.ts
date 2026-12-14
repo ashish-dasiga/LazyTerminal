@@ -219,8 +219,10 @@ test.describe.serial('Source control panel', () => {
     await panel().getByTestId('scm-tab-changes').click();
     await panel().getByTestId('scm-message').fill('Remove package.json');
     await panel().getByTestId('scm-commit').click();
-    await expect(panel().getByTestId('scm-sync-text')).toHaveText('1 to pull and 1 to push. Sync does both.');
-    await expect(panel().getByTestId('scm-sync-btn')).toHaveText('Sync');
+    await expect(panel().getByTestId('scm-sync-text')).toHaveText('1 to pull, 1 to push. ⟳ Sync does both.');
+    await expect(panel().getByTestId('scm-pull')).toBeEnabled();
+    await expect(panel().getByTestId('scm-push')).toBeEnabled();
+    await phone.waitForTimeout(400);
     await expect(panel().getByTestId('scm-sync-btn')).toBeEnabled();
     await shot('scm-08-sync');
     await panel().getByTestId('scm-sync-btn').click();

@@ -403,7 +403,7 @@ function SyncStrip({
     text = 'This branch is not on GitHub yet. Push to publish it.';
   } else if (ahead && behind) {
     icon = <GitMerge className="w-4 h-4 text-amber-300" />;
-    text = `${behind} to pull and ${ahead} to push. Sync does both.`;
+    text = `${behind} to pull, ${ahead} to push. ⟳ Sync does both.`;
   } else if (ahead) {
     icon = <ArrowUp className="w-4 h-4 text-sky-300" />;
     text = `${ahead} commit${ahead === 1 ? '' : 's'} ready to push`;
@@ -411,8 +411,9 @@ function SyncStrip({
     icon = <ArrowDown className="w-4 h-4 text-amber-300" />;
     text = `${behind} new commit${behind === 1 ? '' : 's'} to pull`;
   }
-  const pullHot = behind > 0;
-  const pushHot = !pullHot && (ahead > 0 || Boolean(noUpstream));
+  const both = ahead > 0 && behind > 0;
+  const pullHot = behind > 0 && !both;
+  const pushHot = !both && !pullHot && (ahead > 0 || Boolean(noUpstream));
   const btn = (hot: boolean) =>
     `h-8 px-3 rounded-full text-[12px] font-semibold flex items-center gap-1.5 cursor-pointer disabled:opacity-40 disabled:cursor-default transition-colors ${
       hot ? 'bg-zinc-100 text-black hover:bg-white' : 'bg-white/[0.06] text-zinc-200 hover:bg-white/[0.1]'
@@ -431,18 +432,15 @@ function SyncStrip({
               type="button"
               onClick={onSync}
               disabled={busy !== null}
-              className={ahead && behind ? btn(true) : btn(false)}
+              className={btn(both)}
               title="Sync: pull new commits, then push yours"
               aria-label="Sync changes"
               data-testid="scm-sync-btn"
             >
               {busy === 'sync' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
-              {ahead && behind ? 'Sync' : null}
             </button>
           )}
-          {!(ahead && behind) && (
-            <>
-              <button type="button" onClick={onPull} disabled={busy !== null || Boolean(noUpstream)} className={btn(pullHot)} data-testid="scm-pull">
+          <button type="button" onClick={onPull} disabled={busy !== null || Boolean(noUpstream)} className={btn(pullHot)} data-testid="scm-pull">
                 {busy === 'pull' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowDown className="w-3.5 h-3.5" />}
                 Pull{behind ? ` ${behind}` : ''}
               </button>
@@ -450,8 +448,6 @@ function SyncStrip({
                 {busy === 'push' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <ArrowUp className="w-3.5 h-3.5" />}
                 {noUpstream ? 'Publish' : `Push${ahead ? ` ${ahead}` : ''}`}
               </button>
-            </>
-          )}
         </div>
       ) : null}
     </div>
